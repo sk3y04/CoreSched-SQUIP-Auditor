@@ -1,0 +1,36 @@
+# VM disk images, extracted kernel/initrd, runtime sockets, PIDs, and logs
+vms/*.ext4
+vms/*.qcow2
+vms/boot/
+vms/run/
+vms/logs/
+*.pid
+*.sock
+
+# Large raw local captures (keep per-run SHA-256 manifests and cookie audits trackable)
+data/raw/local_runs/*/*
+!data/raw/local_runs/*/manifest.json
+!data/raw/local_runs/*/cookie_audit.json
+data/processed/*.tmp
+figures/
+*.dat
+
+# Host-specific provisioning manifests (keep directory marker)
+env/manifests/*
+!env/manifests/.gitkeep
+
+# Compiled C binaries
+bin/
+
+# Python and editor artifacts
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+.pytest_cache/
+.mypy_cache/
+.DS_Store
+
+# Keep attributed public reference datasets tracked
+!data/raw/secondary/
+!data/raw/secondary/**
