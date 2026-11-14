@@ -1,0 +1,88 @@
+# CoreSched-SQUIP-Auditor Lab Configuration Template
+#
+# Defaults are configured for a 16C/32T (32 logical CPU) AMD Zen 3 workstation
+# where logical CPUs 7 & 23 form an SMT sibling pair and 6 & 8 lie on separate
+# physical cores. Adapt CPU IDs and `irqaffinity` for your host using `lscpu -e`.
+
+[project]
+name = "CoreSched-SQUIP-Auditor"
+target_os_id = "debian"
+target_os_codename = "trixie"
+target_debian_release = "13.8.0"
+expected_config_hz = 250
+expected_config_sched_core = "y"
+
+[grub]
+dropin_path = "/etc/default/grub.d/99-coresched-auditor.cfg"
+cmdline_linux_default = "quiet amd_pstate=disable irqaffinity=0-5,9-21"
+required_cmdline_tokens = ["amd_pstate=disable", "irqaffinity=0-5,9-21"]
+forbidden_cmdline_tokens = ["isolcpus="]
+
+[cpu]
+victim_primary = 7
+victim_aux = 4
+observer_aux = 5
+housekeeping_cpus = "0-5,9-21"
+l3_same_domain_cpus = [7, 6]
+l3_different_domain_cpu = 8
+systemd_confined_slices = ["system.slice", "user.slice"]
+experimental_slice = "coresched-auditor.slice"
+expected_scaling_driver = "acpi-cpufreq"
+expected_governor = "performance"
+expected_boost = 0
+
+[cpu.expected_smt_siblings]
+cpu7 = "7,23"
+cpu6 = "6,22"
+
+[cpu.observer_presets]
+smt = 23
+
+[vm]
+release = "trixie"
+memory_mb = 1024
+disk_size = "2G"
+default_smp = 1
+allowed_smp = [1, 2]
+default_topology = "smt"
+guest_packages = ["gcc", "libc6-dev", "util-linux", "kmod"]
+kernel_append = "root=/dev/vda rw console=ttyS0"
+ssh_user = "root"
+ssh_key_path = "~/.ssh/id_ed25519"
+ssh_ready_timeout_s = 90
+ssh_poll_interval_s = 1.0
+stop_timeout_s = 20
+
+[vm.guests.victim_vm]
+name = "victim_vm"
+role = "victim"
+overlay = "vms/victim_vm.qcow2"
+ssh_port = 2221
+pidfile = "vms/run/victim_vm.pid"
+serial_log = "vms/logs/victim_vm.serial.log"
+monitor_sock = "vms/run/victim_vm.monitor.sock"
+
+[vm.guests.observer_vm]
+name = "observer_vm"
+role = "observer"
+overlay = "vms/observer_vm.qcow2"
+ssh_port = 2222
+pidfile = "vms/run/observer_vm.pid"
+serial_log = "vms/logs/observer_vm.serial.log"
+monitor_sock = "vms/run/observer_vm.monitor.sock"
+
+[paths]
+vms_dir = "vms"
+boot_dir = "vms/boot"
+run_dir = "vms/run"
+logs_dir = "vms/logs"
+base_image = "vms/base_trixie_guest.ext4"
+kernel = "vms/boot/vmlinuz"
+initrd = "vms/boot/initrd.img"
+manifests_dir = "env/manifests"
+host_dpkg_lock = "env/manifests/debian13_8_dpkg_lock.tsv"
+host_apt_holds = "env/manifests/debian13_8_apt_holds.txt"
+environment_audit = "env/manifests/environment_audit.json"
+guest_dpkg_lock = "env/manifests/guest_debian13_8_dpkg_lock.tsv"
+vm_manifest = "env/manifests/vm_manifest.json"
+vcpu_affinity_map = "env/manifests/vcpu_affinity_map.json"
