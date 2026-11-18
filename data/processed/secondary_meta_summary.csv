@@ -1,0 +1,96 @@
+category,source_apa,platform_or_mechanism,metric_name,primary_value,unit,secondary_value,secondary_unit,notes
+channel_leakage,Gast et al. (2023),AMD Zen 2 (Ryzen 7 3700X Native),SQUIP ALU1 cross-process covert channel,2195.0000,kbit/s,0.71,BER_pct,Verified directly from squip.pdf Table 1
+channel_leakage,Gast et al. (2023),AMD Zen 3 (Ryzen 7 5800X Native),SQUIP ALU1 cross-process covert channel,2700.0000,kbit/s,0.62,BER_pct,Verified directly from squip.pdf Table 1
+channel_leakage,Gast et al. (2023),AMD Zen 2 (Ryzen 7 3700X KVM),SQUIP ALU1 cross-VM covert channel,873.0000,kbit/s,3.18,BER_pct,Verified directly from squip.pdf Table 1
+channel_leakage,Gast et al. (2023),AMD Zen 3 (Ryzen 7 5800X KVM),SQUIP ALU1 cross-VM covert channel,892.0000,kbit/s,0.75,BER_pct,Verified directly from squip.pdf Table 1
+channel_leakage,Gast et al. (2023),AMD Zen 3 (EPYC 7443 KVM no SEV),SQUIP ALU1 cross-VM covert channel,874.0000,kbit/s,0.96,BER_pct,Verified directly from squip.pdf Table 1
+channel_leakage,Gast et al. (2023),AMD Zen 3 (EPYC 7443 KVM with SEV),SQUIP ALU1 cross-VM covert channel,873.0000,kbit/s,1.47,BER_pct,Confirms AMD SEV does not stop SQUIP (squip.pdf Table 1)
+channel_leakage,Schröder et al. (2024),AMD Zen 2 (Ryzen 7 3700X),DIV-SMT oracle & HQC-128 key recovery,,,1.15,BER_pct,Computed directly from divide-and-surrender/data/smt.csv (commit 2d2d66c)
+channel_leakage,"Gast, Juffinger, et al. (2025)",AMD Zen 3 (Firefox 114),JavaSQUIP remote scheduler contention,0.8919,kbit/s,0.69,BER_pct,Published benchmark (arXiv:2404.07042)
+channel_leakage,"Gast, Juffinger, et al. (2025)",AMD Zen 4 (Firefox 114),JavaSQUIP remote scheduler contention,0.9407,kbit/s,0.70,BER_pct,Published benchmark (arXiv:2404.07042)
+channel_leakage,Taram et al. (2022),AMD Zen 2 (Threadripper 3960X),SecSMT L1d Read BW,1640.0000,kbit/s,,,Shared dynamic structure (1 of 14)
+channel_leakage,Taram et al. (2022),AMD Zen 2 (Threadripper 3960X),SecSMT L1 iCache,1270.0000,kbit/s,,,Shared dynamic structure (2 of 14)
+channel_leakage,Taram et al. (2022),AMD Zen 2 (Threadripper 3960X),SecSMT Decode/Issue,1030.0000,kbit/s,,,Shared dynamic structure (3 of 14)
+channel_leakage,Taram et al. (2022),AMD Zen 2 (Threadripper 3960X),SecSMT dTLB,964.0000,kbit/s,,,Shared dynamic structure (4 of 14)
+channel_leakage,Taram et al. (2022),AMD Zen 2 (Threadripper 3960X),SecSMT L1 dCache,902.0000,kbit/s,,,Shared dynamic structure (5 of 14)
+channel_leakage,Taram et al. (2022),AMD Zen 2 (Threadripper 3960X),SecSMT Fetch,833.0000,kbit/s,,,Shared dynamic structure (6 of 14)
+channel_leakage,Taram et al. (2022),AMD Zen 2 (Threadripper 3960X),SecSMT iTLB,820.0000,kbit/s,,,Shared dynamic structure (7 of 14)
+channel_leakage,Taram et al. (2022),AMD Zen 2 (Threadripper 3960X),SecSMT Execution Ports,715.0000,kbit/s,,,Shared dynamic structure (8 of 14)
+channel_leakage,Taram et al. (2022),AMD Zen 2 (Threadripper 3960X),SecSMT uOp Cache,604.0000,kbit/s,,,Shared dynamic structure (9 of 14)
+channel_leakage,Taram et al. (2022),AMD Zen 2 (Threadripper 3960X),SecSMT BTB,478.0000,kbit/s,,,Shared dynamic structure (10 of 14)
+channel_leakage,Taram et al. (2022),AMD Zen 2 (Threadripper 3960X),SecSMT Microcode ROM,353.0000,kbit/s,,,Shared dynamic structure (11 of 14)
+channel_leakage,Taram et al. (2022),AMD Zen 2 (Threadripper 3960X),SecSMT Reservation Stations,56.0000,kbit/s,,,Shared dynamic structure (12 of 14)
+channel_leakage,Taram et al. (2022),AMD Zen 2 (Threadripper 3960X),SecSMT Register File,40.0000,kbit/s,,,Shared dynamic structure (13 of 14)
+channel_leakage,Taram et al. (2022),AMD Zen 2 (Threadripper 3960X),SecSMT Load Queue,36.0000,kbit/s,,,Shared dynamic structure (14 of 14)
+channel_leakage,Taram et al. (2022),AMD Zen 2 (Threadripper 3960X),SecSMT ROB / Store Queue,0.0000,kbit/s,,,Statically partitioned on Zen 2 (2 of 16)
+channel_leakage,Rauscher & Gruss (2024),Intel Sapphire Rapids (Native UINTR),Cross-core hardware IPI latency channel,434.7000,kbit/s,,,Residual boundary bypassing core isolation (USENIX Security 2024)
+channel_leakage,Rauscher & Gruss (2024),Intel Sapphire Rapids (KVM Virtualised IPI),Cross-core virtualised IPI latency cross-VM,3.4500,kbit/s,18.90,BER_pct,Residual boundary bypassing core isolation (USENIX Security 2024)
+channel_leakage,Taram et al. (2022),Intel Skylake (Core i7-6700K),SecSMT Fetch Bandwidth,1640.0000,kbit/s,,,Shared (S) on Intel Skylake (vs. 833 kbit/s on AMD Zen 2)
+channel_leakage,Taram et al. (2022),Intel Skylake (Core i7-6700K),SecSMT L1d Read BW,1360.0000,kbit/s,,,Shared (S) on Intel Skylake (vs. 1640 kbit/s on AMD Zen 2)
+channel_leakage,Taram et al. (2022),Intel Skylake (Core i7-6700K),SecSMT Execution Ports,1220.0000,kbit/s,,,Shared (S) on Intel Skylake (vs. 715 kbit/s on AMD Zen 2)
+channel_leakage,Taram et al. (2022),Intel Skylake (Core i7-6700K),SecSMT Decode/Issue,1150.0000,kbit/s,,,Shared (S) on Intel Skylake (vs. 1030 kbit/s on AMD Zen 2)
+channel_leakage,Taram et al. (2022),Intel Skylake (Core i7-6700K),SecSMT L1 dCache,1130.0000,kbit/s,,,Shared (S) on Intel Skylake (vs. 902 kbit/s on AMD Zen 2)
+channel_leakage,Taram et al. (2022),Intel Skylake (Core i7-6700K),SecSMT dTLB,982.0000,kbit/s,,,Shared (S) on Intel Skylake (vs. 964 kbit/s on AMD Zen 2)
+channel_leakage,Taram et al. (2022),Intel Skylake (Core i7-6700K),SecSMT BTB,796.0000,kbit/s,,,Shared (S) on Intel Skylake (vs. 478 kbit/s on AMD Zen 2)
+channel_leakage,Taram et al. (2022),Intel Skylake (Core i7-6700K),SecSMT L1 iCache,742.0000,kbit/s,,,Shared (S) on Intel Skylake (vs. 1270 kbit/s on AMD Zen 2)
+channel_leakage,Taram et al. (2022),Intel Skylake (Core i7-6700K),SecSMT Partitioned Structures (uOp Cache/iTLB/PRF/LQ/SQ/ROB/LSD),24.0000,kbit/s,,,Statically Partitioned (P) on Intel Skylake (whereas uOp Cache/iTLB/PRF/LQ are Shared on AMD Zen 2)
+channel_leakage,Taram et al. (2022),Intel Skylake (Core i7-6700K),SecSMT Unified Reservation Station (97-entry),0.0000,kbit/s,,,Thresholded (T) unified RS on Intel Skylake (vs. 56 kbit/s split schedulers on AMD Zen 2)
+channel_leakage,Taram et al. (2022),Intel Skylake (Core i7-6700K),SecSMT Micro Sequencing ROM,0.0000,kbit/s,,,Time-Multiplexed (M) on Intel Skylake (vs. 353 kbit/s Shared on AMD Zen 2)
+channel_leakage,Gast et al. (2023),AMD Zen 3 (Ryzen 7 5800X KVM True Capacity),SQUIP ALU1 cross-VM covert channel (true capacity),835.3000,kbit/s,0.75,BER_pct,Highest intra-core cross-VM true capacity in squip.pdf Table 2
+channel_leakage,Gast et al. (2023),Cross-VM Reference (Sullivan et al. in Table 2),4K-aliasing cross-VM covert channel,854.7000,kbit/s,8.70,BER_pct,Cross-core reference channel cited in squip.pdf Table 2
+channel_leakage,Gast et al. (2023),Cross-VM Reference (Van Schaik et al. in Table 2),Cross-VM covert channel,608.0000,kbit/s,0.00,BER_pct,Reference channel cited in squip.pdf Table 2
+channel_leakage,Gast et al. (2023),Cross-VM Reference (Liu et al. in Table 2),LLC Prime+Probe cross-VM covert channel,551.5000,kbit/s,1.00,BER_pct,Cross-core LLC reference channel cited in squip.pdf Table 2
+channel_leakage,Gast et al. (2023),Cross-VM Reference (Maurice et al. 2017 in Table 2),LLC cross-VM covert channel,378.7200,kbit/s,0.00,BER_pct,Cross-core LLC reference channel cited in squip.pdf Table 2
+channel_leakage,Gast et al. (2023),Cross-VM Reference (Pessl et al. DRAMA in Table 2),DRAM row-buffer cross-VM covert channel,309.4000,kbit/s,4.11,BER_pct,Cross-core DRAM reference channel cited in squip.pdf Table 2
+mitigation_overhead,Faggioli (2019),SMT disabled (nosmt),STREAM,26.0..32.0,pct_overhead,Overcommitted KVM host (2 VMs x 8 vCPU on 4C/8T),evaluation,Verified in squip.pdf Sec. 6 (pp. 2266-2267)
+mitigation_overhead,Faggioli (2019),Linux Core Scheduling (PR_SCHED_CORE),STREAM,12.0..20.0,pct_overhead,Overcommitted KVM host (2 VMs x 8 vCPU on 4C/8T),evaluation,Verified in squip.pdf Sec. 6 (pp. 2266-2267)
+mitigation_overhead,Faggioli (2019),SMT disabled (nosmt),sysbench,8.0..53.0,pct_overhead,Overcommitted KVM host (2 VMs x 8 vCPU on 4C/8T),evaluation,Verified in squip.pdf Sec. 6 (pp. 2266-2267)
+mitigation_overhead,Faggioli (2019),Linux Core Scheduling (PR_SCHED_CORE),sysbench,19.0..91.0,pct_overhead,Overcommitted KVM host (2 VMs x 8 vCPU on 4C/8T),evaluation,Verified in squip.pdf Sec. 6 (pp. 2266-2267)
+mitigation_overhead,Taram et al. (2022),SecSMT Full Pipeline Static Partitioning,SPEC CPU2017,10.0,pct_overhead,,,Verified directly from sec22-taram.pdf (max 24% on mcf)
+mitigation_overhead,Taram et al. (2022),SecSMT Full Pipeline Adaptive Partitioning,SPEC CPU2017,2.0,pct_overhead,,,Verified directly from sec22-taram.pdf (5% excluding lbm)
+mitigation_overhead,Taram et al. (2022),SecSMT Full Pipeline Asymmetric SMT,SPEC CPU2017,-2.0,pct_overhead,,,Verified directly from sec22-taram.pdf (2% average speed-up)
+mitigation_overhead,Taram et al. (2022),SecSMT Static Partitioning,WolfSSL RSA + SunSpider JS (Browser),24.0,pct_overhead,,,Verified directly from sec22-taram.pdf
+mitigation_overhead,Taram et al. (2022),SecSMT Adaptive + Asymmetric SMT,WolfSSL RSA + SunSpider JS (Browser),11.0,pct_overhead,,,Verified directly from sec22-taram.pdf
+mitigation_overhead,Taram et al. (2022),SecSMT Adaptive + Asymmetric SMT,WolfSSL AES + SunSpider JS (Browser),-7.0,pct_overhead,,,Verified directly from sec22-taram.pdf (7% speed-up over shared baseline)
+mitigation_overhead,Taram et al. (2022),SecSMT Dispatch BW Multiplexing,Execution Ports,12.0,pct_overhead,,,Verified directly from sec22-taram.pdf
+mitigation_overhead,Taram et al. (2022),SecSMT Static Partitioning,Execution Ports,10.0,pct_overhead,,,Verified directly from sec22-taram.pdf
+mitigation_overhead,Taram et al. (2022),SecSMT Adaptive Partitioning,Execution Ports,6.0,pct_overhead,,,Verified directly from sec22-taram.pdf
+mitigation_overhead,Taram et al. (2022),SecSMT Asymmetric SMT,Execution Ports,1.0,pct_overhead,,,Verified directly from sec22-taram.pdf
+mitigation_overhead,Taram et al. (2022),SecSMT Static Partitioning,Fetch,7.0,pct_overhead,,,Verified directly from sec22-taram.pdf
+mitigation_overhead,Taram et al. (2022),SecSMT Static Partitioning,L1/L2 Cache,6.0,pct_overhead,,,Verified directly from sec22-taram.pdf
+mitigation_overhead,Taram et al. (2022),SecSMT Adaptive Partitioning,L1/L2 Cache,2.0,pct_overhead,,,Verified directly from sec22-taram.pdf
+mitigation_overhead,Taram et al. (2022),SecSMT Asymmetric SMT,L1/L2 Cache,1.0,pct_overhead,,,Verified directly from sec22-taram.pdf
+mitigation_overhead,Taram et al. (2022),SecSMT Hardware Combinational Logic,Processor Dispatch Stage Delay,8.6,pct_overhead,,,Off processor critical path (zero clock-frequency penalty)
+multi_trace_scaling,Schröder et al. (2024),AMD Zen 2 (Ryzen 7 3700X DIV-SMT),DIV-SMT accuracy at n_traces=1,57.90,median_accuracy_pct,66.50,p95_accuracy_pct,runs=1000; mean=58.46%; Computed from divide-and-surrender/data/accuracy.csv (commit 2d2d66c)
+multi_trace_scaling,Schröder et al. (2024),AMD Zen 2 (Ryzen 7 3700X DIV-SMT),DIV-SMT accuracy at n_traces=2,68.90,median_accuracy_pct,82.90,p95_accuracy_pct,runs=1000; mean=69.98%; Computed from divide-and-surrender/data/accuracy.csv (commit 2d2d66c)
+multi_trace_scaling,Schröder et al. (2024),AMD Zen 2 (Ryzen 7 3700X DIV-SMT),DIV-SMT accuracy at n_traces=3,69.10,median_accuracy_pct,85.00,p95_accuracy_pct,runs=1000; mean=70.18%; Computed from divide-and-surrender/data/accuracy.csv (commit 2d2d66c)
+multi_trace_scaling,Schröder et al. (2024),AMD Zen 2 (Ryzen 7 3700X DIV-SMT),DIV-SMT accuracy at n_traces=5,74.70,median_accuracy_pct,91.60,p95_accuracy_pct,runs=1000; mean=75.87%; Computed from divide-and-surrender/data/accuracy.csv (commit 2d2d66c)
+multi_trace_scaling,Schröder et al. (2024),AMD Zen 2 (Ryzen 7 3700X DIV-SMT),DIV-SMT accuracy at n_traces=8,83.50,median_accuracy_pct,96.40,p95_accuracy_pct,runs=1000; mean=84.33%; Computed from divide-and-surrender/data/accuracy.csv (commit 2d2d66c)
+multi_trace_scaling,Schröder et al. (2024),AMD Zen 2 (Ryzen 7 3700X DIV-SMT),DIV-SMT accuracy at n_traces=10,85.70,median_accuracy_pct,97.40,p95_accuracy_pct,runs=1000; mean=86.40%; Computed from divide-and-surrender/data/accuracy.csv (commit 2d2d66c)
+multi_trace_scaling,Schröder et al. (2024),AMD Zen 2 (Ryzen 7 3700X DIV-SMT),DIV-SMT accuracy at n_traces=15,87.50,median_accuracy_pct,98.60,p95_accuracy_pct,runs=1000; mean=88.10%; Computed from divide-and-surrender/data/accuracy.csv (commit 2d2d66c)
+multi_trace_scaling,Schröder et al. (2024),AMD Zen 2 (Ryzen 7 3700X DIV-SMT),DIV-SMT accuracy at n_traces=16,90.10,median_accuracy_pct,98.80,p95_accuracy_pct,runs=1000; mean=90.46%; Computed from divide-and-surrender/data/accuracy.csv (commit 2d2d66c)
+multi_trace_scaling,Schröder et al. (2024),AMD Zen 2 (Ryzen 7 3700X DIV-SMT),DIV-SMT accuracy at n_traces=20,91.80,median_accuracy_pct,98.90,p95_accuracy_pct,runs=1000; mean=92.17%; Computed from divide-and-surrender/data/accuracy.csv (commit 2d2d66c)
+multi_trace_scaling,Schröder et al. (2024),AMD Zen 2 (Ryzen 7 3700X DIV-SMT),DIV-SMT accuracy at n_traces=25,92.30,median_accuracy_pct,99.00,p95_accuracy_pct,runs=1000; mean=92.62%; Computed from divide-and-surrender/data/accuracy.csv (commit 2d2d66c)
+multi_trace_scaling,Schröder et al. (2024),AMD Zen 2 (Ryzen 7 3700X DIV-SMT),DIV-SMT accuracy at n_traces=30,94.60,median_accuracy_pct,99.20,p95_accuracy_pct,runs=1000; mean=94.73%; Computed from divide-and-surrender/data/accuracy.csv (commit 2d2d66c)
+multi_trace_scaling,Schröder et al. (2024),AMD Zen 2 (Ryzen 7 3700X DIV-SMT),DIV-SMT accuracy at n_traces=40,96.20,median_accuracy_pct,99.30,p95_accuracy_pct,runs=1000; mean=96.28%; Computed from divide-and-surrender/data/accuracy.csv (commit 2d2d66c)
+multi_trace_scaling,Schröder et al. (2024),AMD Zen 2 (Ryzen 7 3700X DIV-SMT),DIV-SMT accuracy at n_traces=50,97.10,median_accuracy_pct,99.50,p95_accuracy_pct,runs=1000; mean=97.14%; Computed from divide-and-surrender/data/accuracy.csv (commit 2d2d66c)
+multi_trace_scaling,Schröder et al. (2024),AMD Zen 2 (Ryzen 7 3700X DIV-SMT),DIV-SMT accuracy at n_traces=75,98.10,median_accuracy_pct,99.60,p95_accuracy_pct,runs=1000; mean=98.12%; Computed from divide-and-surrender/data/accuracy.csv (commit 2d2d66c)
+multi_trace_scaling,Schröder et al. (2024),AMD Zen 2 (Ryzen 7 3700X DIV-SMT),DIV-SMT accuracy at n_traces=100,94.50,median_accuracy_pct,99.00,p95_accuracy_pct,runs=57000; mean=90.47%; Computed from divide-and-surrender/data/accuracy.csv (commit 2d2d66c); aggregates across diff threshold sweep (tuned smt.csv reaches 98.85%)
+scheduler_capacity,Gast et al. (2023),AMD Zen 3 (Ryzen 7 5800X),ALU0 (div): Empirical Scheduler Queue Capacity,22,uops,,,Appendix B (squip.pdf p. 2271): dependent div drain proves 22-entry ALU0 scheduler
+scheduler_capacity,Gast et al. (2023),AMD Zen 3 (Ryzen 7 5800X),ALU1 (imul): Empirical Scheduler Queue Capacity,22,uops,23,stall_knee_uops,Appendix B (squip.pdf p. 2271): stall knee at N=23 dependent imul instructions
+scheduler_capacity,Gast et al. (2023),AMD Zen 3 (Ryzen 7 5800X),ALU0+ALU1 (alternating mul/div): Empirical Combined Capacity,44,uops,,,Appendix B (squip.pdf p. 2271): split ALU0+ALU1 queues sum to 44 entries
+scheduler_capacity,Gast et al. (2023),AMD Zen 3 (Ryzen 7 5800X),ALU0..ALU3 (dependent add): Empirical All-ALU Capacity,88,uops,,,Appendix B (squip.pdf p. 2271): 22 entries x 4 ALUs = 88 entries
+scheduler_capacity,Gast et al. (2023),Apple M1 (Firestorm ARMv8.5-A),Integer Multiplier Scheduler + Dispatch: Cross-Architecture Stall Knee,68,uops,24.0,timer_mhz,Appendix C Fig. 8 (squip.pdf p. 2271): CNTVCT_EL0 + 20 fsqrt shows 12 dispatch + 2x28 mul = 68
+side_channel,Gast et al. (2023),AMD Zen 3 (Ryzen 7 5800X Native),mbedTLS 3.0.0 RSA-4096: Mean Key Edit Distance,4.9,bits,1.28,sem_bits,Section 5 (squip.pdf pp. 2264-2266): 50500 traces native key recovery
+side_channel,Gast et al. (2023),AMD Zen 3 (KVM 2-vCPU + task-isolation),mbedTLS 3.0.0 RSA-4096: Mean Key Edit Distance,17.8,bits,3.26,sem_bits,Section 5 (squip.pdf pp. 2264-2266): cross-VM profile runtime 230.12 s
+scheduler_capacity,"Gast, Juffinger, et al. (2025)",AMD Zen 3 / Zen 4,Scheduler 0 (ALU0: idiv r10): Scheduler Queue Capacity & Keystroke F1,23,uops,99.5,keystroke_f1_pct,LNCS 14744 (FC 2024): X-Server keystroke timing attack F1 >= 99.5%
+scheduler_capacity,"Gast, Juffinger, et al. (2025)",AMD Zen 3 / Zen 4,Scheduler 1 (ALU1: imul rax 3): Scheduler Queue Capacity & Keystroke F1,24,uops,100.0,keystroke_f1_pct,LNCS 14744 (FC 2024): F1 = 1.000 on Scheduler 1
+scheduler_capacity,"Gast, Juffinger, et al. (2025)",AMD Zen 3 / Zen 4,Scheduler 2 (ALU2: stosb): Scheduler Queue Capacity & Keystroke F1,22,uops,99.5,keystroke_f1_pct,LNCS 14744 (FC 2024): X-Server keystroke timing attack F1 >= 99.5%
+scheduler_capacity,"Gast, Juffinger, et al. (2025)",AMD Zen 3 / Zen 4,Scheduler 3 (ALU3: lodsb/lodsq): Scheduler Queue Capacity & Keystroke F1,22,uops,100.0,keystroke_f1_pct,LNCS 14744 (FC 2024): F1 = 1.000 on Scheduler 3 (<4 ms timing std dev)
+scheduler_capacity,"Gast, Juffinger, et al. (2025)",AMD Zen 3 vs Zen 4,ALU3 vs All ALUs (bsf/bsr): Zen 3 Single-ALU vs Zen 4 All-ALU Capacity,7,uops,89,zen4_uops,LNCS 14744 (FC 2024): architectural divergence (7 uops ALU3 Zen 3 vs 89 uops Zen 4)
+side_channel,Cabrera Aldaya et al. (2019),Intel Skylake / Kaby Lake (PortSmash),Execution Ports (OpenSSL RSA / P-384): Partial RSA Bit Inference Accuracy,92.0,pct,,,IEEE S&P 2019 (PortSmash): SMT execution-port contention without cache/TLB footprint
+side_channel,Hornetz & Schwarz (2025),Intel & AMD Zen 3 (PortPrint),Execution Ports in XOM/TEE: Crypto Library Classification Accuracy,99.0,pct,,,uASC 2025 (PortPrint): >99% classification of cryptographic libraries in XOM/TEE
+residual_boundary,"Gast, Weissteiner, et al. (2025)",AMD Zen 3 SEV-SNP (CounterSEVeillance),Malicious Hypervisor PMCs (228/335 active): HQC Oracle & Single-Trace RSA-4096,99.5,pct,228,active_pmcs,"NDSS 2025 (Residual Boundary #1): RSA-4096 <8 min, TOTP 31.1 guesses; DIV-SMT fails under SEV-SNP noise"
+residual_boundary,Zhu et al. (2025),Linux CFS / EEVDF Same-Core (Controlled Preemption),sysctl_sched_wakeup_granularity (4 ms) / EEVDF wakeup preemption: AES Upper-Nibble Recovery Executions,5,runs,40,unamplified_runs,ASPLOS 2025 (Residual Boundary #3): 8x reduction vs unamplified (mitigated by NO_WAKEUP_PREEMPTION)
+residual_boundary,"Rokicki, Maurice, & Schwarz (2022)",Non-SMT WebAssembly / Browser (50 CPU models),Single-Thread Port Contention: CPU Generation Classification Accuracy,95.0,pct,12.0,seconds,ESORICS 2022 (Residual Boundary #4): single-threaded port contention without SMT
+methodology_benchmark,Fayolle et al. (2026),83-Paper Microarchitectural Corpus (2014-2024),8 Top Security/Arch Venues: Mean Methodological Flaws per Paper (v3),5.72,flaws_per_paper,83,papers_count,"ACM CCS 2026: Flaw A5 unverified mitigation 6.7% (n=15), Flaw C2 missing CPU 3.6%, Flaw C5 missing classifier 52.0%"
