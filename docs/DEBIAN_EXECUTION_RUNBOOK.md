@@ -73,3 +73,46 @@ sudo systemd-run --quiet --scope --slice=coresched-auditor.slice --same-dir -- \
 
 ---
 
+## Stage 2: KVM/QEMU Cross-VM Experiments
+
+### 2A. 1-vCPU Intra-Core SMT Runs (`TOPO=smt SMP=1`)
+
+```bash
+sudo -v
+make vms-start TOPO=smt SMP=1
+python3 analysis/experiment_runner.py sync-guests
+
+# KVM 1-vCPU unisolated positive control (expect |t| > 4.5, exit 0)
+python3 analysis/experiment_runner.py run-experiment \
+  --run-id b4_kvm_smt_unisolated --regime kvm --topology smt --smp 1 \
+  --policy unisolated --with-trace
+
+# Negative check: --scope thread leaves child CPU 0/KVM at 0x0 -> confirms cookie & trace violations
+python3 analysis/experiment_runner.py run-experiment \
+  --run-id b5_kvm_scope_thread --regime kvm --topology smt --smp 1 \
+  --policy scope_thread --with-trace
+
+# Primary KVM 1-vCPU PR_SCHED_CORE isolation test (Case D forced-idle)
+python3 analysis/experiment_runner.py run-experiment \
+  --run-id b6_kvm_smt_distinct --regime kvm --topology smt --smp 1 \
+  --policy distinct_cookies --with-trace --plot
+
+make vms-stop
+```
+
+### 2B. 2-vCPU Multi-Thread Isolation (`TOPO=smt SMP=2`)
+
+```bash
+sudo -v
+make vms-start TOPO=smt SMP=2
+python3 analysis/experiment_runner.py sync-guests
+
+python3 analysis/experiment_runner.py run-experiment \
+  --run-id b7_kvm_smt_2vcpu --regime kvm --topology smt --smp 2 \
+  --policy distinct_cookies --with-trace
+
+make vms-stop
+```
+
+
+---
