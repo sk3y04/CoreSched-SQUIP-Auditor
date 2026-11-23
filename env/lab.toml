@@ -37,6 +37,8 @@ cpu6 = "6,22"
 
 [cpu.observer_presets]
 smt = 23
+same_l3 = 6
+cross_ccx = 8
 
 [vm]
 release = "trixie"
