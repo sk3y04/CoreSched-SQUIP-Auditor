@@ -310,6 +310,48 @@ static int apply_domain_cookie(pid_t pid, int scope) {
                  (unsigned long)scope, 0UL);
 }
 
+static int share_domain_cookie(pid_t src_pid, pid_t dst_pid, int scope) {
+    if (apply_domain_cookie(src_pid, scope) != 0) {
+        return -1;
+    }
+    /*
+     * Perform SHARE_FROM + SHARE_TO inside a short-lived forked child so
+     * coresched_ctl itself never retains src_pid's core_cookie across
+     * subsequent operations or audit phases.
+     */
+    pid_t child = fork();
+    if (child < 0) {
+        return -1;
+    }
+    if (child == 0) {
+        if (prctl(PR_SCHED_CORE, (unsigned long)PR_SCHED_CORE_SHARE_FROM,
+                  (unsigned long)src_pid, (unsigned long)PR_SCHED_CORE_SCOPE_THREAD, 0UL) != 0) {
+            _exit(errno > 0 && errno < 128 ? errno : EPERM);
+        }
+        if (prctl(PR_SCHED_CORE, (unsigned long)PR_SCHED_CORE_SHARE_TO,
+                  (unsigned long)dst_pid, (unsigned long)scope, 0UL) != 0) {
+            _exit(errno > 0 && errno < 128 ? errno : EPERM);
+        }
+        _exit(0);
+    }
+
+    int status = 0;
+    while (waitpid(child, &status, 0) < 0) {
+        if (errno != EINTR) {
+            return -1;
+        }
+    }
+    if (WIFEXITED(status) && WEXITSTATUS(status) == 0) {
+        return 0;
+    }
+    if (WIFEXITED(status)) {
+        errno = WEXITSTATUS(status);
+    } else {
+        errno = EINTR;
+    }
+    return -1;
+}
+
 static bool is_qemu_vcpu_comm(const char *comm) {
     if (strncmp(comm, "CPU ", 4) != 0) {
         return false;
@@ -596,10 +638,11 @@ static const char *sched_core_err_hint(int err) {
 static void print_usage(const char *prog) {
     fprintf(stderr,
             "Usage:\n"
-            "  %s isolate --victim <PID> --observer <PID> [--out <json>]\n"
-            "  %s audit   --victim <PID> --observer <PID> [--out <json>]\n"
+            "  %s isolate --victim <PID> --observer <PID> [--scope thread-group|thread] [--require-vcpu] [--out <json>]\n"
+            "  %s share   --victim <PID> --observer <PID> [--scope thread-group|thread] [--require-vcpu] [--out <json>]\n"
+            "  %s audit   --victim <PID> --observer <PID> [--require-vcpu] [--out <json>]\n"
             "  %s audit-self [--out <json>]\n",
-            prog, prog, prog);
+            prog, prog, prog, prog);
 }
 
 int main(int argc, char **argv) {
@@ -652,8 +695,9 @@ int main(int argc, char **argv) {
     }
 
     bool do_isolate = (strcmp(mode, "isolate") == 0);
+    bool do_share = (strcmp(mode, "share") == 0);
     bool do_audit = (strcmp(mode, "audit") == 0);
-    if (!do_isolate && !do_audit) {
+    if (!do_isolate && !do_share && !do_audit) {
         fprintf(stderr, "ERROR: Unknown subcommand '%s'\n", mode);
         print_usage(prog);
         return EXIT_INCONCLUSIVE;
@@ -661,13 +705,19 @@ int main(int argc, char **argv) {
 
     const char *victim_str = NULL;
     const char *observer_str = NULL;
+    const char *scope_str = "thread-group";
     const char *out_path = "-";
+    bool require_vcpu = false;
 
     for (int i = 2; i < argc; ++i) {
         if (strcmp(argv[i], "--victim") == 0 && i + 1 < argc) {
             victim_str = argv[++i];
         } else if (strcmp(argv[i], "--observer") == 0 && i + 1 < argc) {
             observer_str = argv[++i];
+        } else if ((do_isolate || do_share) && strcmp(argv[i], "--scope") == 0 && i + 1 < argc) {
+            scope_str = argv[++i];
+        } else if (strcmp(argv[i], "--require-vcpu") == 0) {
+            require_vcpu = true;
         } else if (strcmp(argv[i], "--out") == 0 && i + 1 < argc) {
             out_path = argv[++i];
         } else {
@@ -685,6 +735,15 @@ int main(int argc, char **argv) {
     }
 
     int scope = PR_SCHED_CORE_SCOPE_THREAD_GROUP;
+    if (strcmp(scope_str, "thread-group") == 0) {
+        scope = PR_SCHED_CORE_SCOPE_THREAD_GROUP;
+    } else if (strcmp(scope_str, "thread") == 0) {
+        scope = PR_SCHED_CORE_SCOPE_THREAD;
+    } else {
+        fprintf(stderr, "ERROR: Invalid --scope '%s' (expected 'thread-group' or 'thread').\n",
+                scope_str);
+        return EXIT_INCONCLUSIVE;
+    }
 
     if (check_pid_alive(victim_pid) != 0) {
         fprintf(stderr, "ERROR: Victim PID %d is not alive (%s).\n",
@@ -715,7 +774,20 @@ int main(int argc, char **argv) {
                     (int)observer_pid, strerror(saved), sched_core_err_hint(saved));
             return EXIT_INCONCLUSIVE;
         }
+    } else if (do_share) {
+        if (victim_pid == observer_pid) {
+            fprintf(stderr, "ERROR: Victim and observer PIDs must be distinct for share (%d).\n",
+                    (int)victim_pid);
+            return EXIT_INCONCLUSIVE;
+        }
+        if (share_domain_cookie(victim_pid, observer_pid, scope) != 0) {
+            int saved = errno;
+            fprintf(stderr, "ERROR: Failed sharing PR_SCHED_CORE cookie from %d to %d: %s%s\n",
+                    (int)victim_pid, (int)observer_pid, strerror(saved), sched_core_err_hint(saved));
+            return EXIT_INCONCLUSIVE;
+        }
     }
+
     ThreadList threads = {0};
     StringList violations = {0};
 
@@ -736,7 +808,7 @@ int main(int argc, char **argv) {
 
     uint64_t v_cookie = 0;
     uint64_t o_cookie = 0;
-    if (evaluate_domain_audit(&threads, victim_pid, observer_pid, false, false,
+    if (evaluate_domain_audit(&threads, victim_pid, observer_pid, require_vcpu, do_share,
                               &v_cookie, &o_cookie, &violations) != 0) {
         fprintf(stderr, "ERROR: Out of memory during domain audit.\n");
         thread_list_free(&threads);
@@ -745,7 +817,7 @@ int main(int argc, char **argv) {
     }
 
     int exit_code = (violations.count == 0) ? EXIT_PASS : EXIT_VIOLATION;
-    if (write_audit_json(out_path, mode, do_isolate ? "thread-group" : "read-only",
+    if (write_audit_json(out_path, mode, (do_isolate || do_share) ? scope_str : "read-only",
                          auditor_cpu, victim_pid, observer_pid,
                          v_cookie, o_cookie, &threads, &violations, exit_code) != 0) {
         fprintf(stderr, "ERROR: Failed writing audit JSON to '%s': %s\n",
