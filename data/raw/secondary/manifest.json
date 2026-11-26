@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "generated_at_utc": "2026-11-26T01:36:00Z",
+  "provenance": "Verified directly against upstream primary sources (squip.pdf, sec22-taram.pdf, divide-and-surrender git commit 2d2d66c99736674e964cf162c40e226e90637f71).",
+  "upstream_sources": {
+    "divide_and_surrender_commit": "2d2d66c99736674e964cf162c40e226e90637f71",
+    "divide_and_surrender_timings_csv_xz_sha256": "b32bfdb5fbaaf6c0b5f1f66d5895488d4e43b759d5bbc754ce0ae91ec573ce7b",
+    "squip_pdf_sha256": "080942d631cbb520553c822179ed1f82117fb824d24244c78694add1d9d126a1",
+    "sec22_taram_pdf_sha256": "fa50bbb531f7ec5f44901fee8fb89cbe7b527f1a933a53c0f3362a3299e0f2e2",
+    "divide_and_surrender_accuracy_csv_sha256": "b5196070d49b9fe6c06a42d53f2bd6639c2f6ac740f5b4c10b7b33572fa639b8"
+  },
+  "files": {
+    "divide_and_surrender_accuracy_curve.csv": "3f7a7cce0c073a917cdc887a5f2afec7d685cc246f10ff742a6726cec2c9e73a",
+    "divide_and_surrender_smt.csv": "fa714ee5b3a835e9bec1f378892a64f265cb81a07d52c60963a6a51410ba4c91",
+    "divide_and_surrender_timings_10k.csv": "0a604c98c3d6642621c42fa13ce95fec93b91fecb4841db9b701e5c7976963ec",
+    "mitigation_overheads.csv": "1f8a277ebe8be74e16a2077f99fe3f68fb2872c105858f2f8cc625b738cb70ed",
+    "scheduler_and_methodology_benchmarks.csv": "a81c861e97dd2136b968b237389c3afcb2beaaeadf73cf77c9f850a450fe7e44",
+    "squip_and_smt_channels.csv": "503d6da908f60ea8ab5517f708285082bb5e05b9be8ab606dcbffe7967ae0c86"
+  }
+}
