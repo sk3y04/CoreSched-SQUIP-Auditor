@@ -1361,7 +1361,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
     pe = sub.add_parser("run-experiment", help="[Debian] Run paired experiment with trace & leakage analysis.")
     pe.add_argument("--run-id", required=True)
     pe.add_argument("--regime", choices=["native", "kvm"], required=True)
-    pe.add_argument("--topology", choices=["smt"], default="smt")
+    pe.add_argument("--topology", choices=["smt", "same_l3", "cross_ccx"], default="smt")
     pe.add_argument("--smp", type=int, choices=[1, 2], default=1)
     pe.add_argument("--policy", choices=["unisolated", "same_cookie", "distinct_cookies", "scope_thread"], required=True)
     pe.add_argument("--n-muls", type=int, default=18, help="ALU1 observe prime burst (default 18 watermark).")
