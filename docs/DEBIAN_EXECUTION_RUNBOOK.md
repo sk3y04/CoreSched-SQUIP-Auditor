@@ -114,5 +114,57 @@ python3 analysis/experiment_runner.py run-experiment \
 make vms-stop
 ```
 
+### 2C. Spatial Negative Controls (`same_l3` and `cross_ccx`)
+
+```bash
+make vms-start TOPO=same_l3 SMP=1
+python3 analysis/experiment_runner.py sync-guests
+python3 analysis/experiment_runner.py run-experiment \
+  --run-id b8a_kvm_same_l3 --regime kvm --topology same_l3 --smp 1 \
+  --policy unisolated
+make vms-stop
+
+make vms-start TOPO=cross_ccx SMP=1
+python3 analysis/experiment_runner.py sync-guests
+python3 analysis/experiment_runner.py run-experiment \
+  --run-id b8b_kvm_cross_ccx --regime kvm --topology cross_ccx --smp 1 \
+  --policy unisolated
+make vms-stop
+```
 
 ---
+
+## Stage 3: Cross-Run Synthesis & Post-Run Audit
+
+Note: Under quantized KVM `rdtsc`, pass `--window-agg mean` when re-running `contention_analyzer.py analyze-run` if per-trial medians collapse to identical discrete steps.
+
+```bash
+python3 analysis/contention_analyzer.py meta-summary \
+  --secondary-dir data/raw/secondary \
+  --out-csv data/processed/secondary_meta_summary.csv \
+  --plot figures/secondary_channels.pdf
+
+python3 analysis/contention_analyzer.py compare-runs \
+  --run "Native Unisolated=data/processed/b2_native_unisolated/eval.json" \
+  --run "Native PR_SCHED_CORE=data/processed/b3_native_distinct/eval.json" \
+  --run "KVM Unisolated=data/processed/b4_kvm_smt_unisolated/eval.json" \
+  --overlap "KVM Unisolated=data/processed/b4_kvm_smt_unisolated/overlap_report.json" \
+  --run "KVM Scope-Thread=data/processed/b5_kvm_scope_thread/eval.json" \
+  --overlap "KVM Scope-Thread=data/processed/b5_kvm_scope_thread/overlap_report.json" \
+  --run "KVM PR_SCHED_CORE=data/processed/b6_kvm_smt_distinct/eval.json" \
+  --overlap "KVM PR_SCHED_CORE=data/processed/b6_kvm_smt_distinct/overlap_report.json" \
+  --run "KVM 2-vCPU=data/processed/b7_kvm_smt_2vcpu/eval.json" \
+  --overlap "KVM 2-vCPU=data/processed/b7_kvm_smt_2vcpu/overlap_report.json" \
+  --run "KVM Same-L3=data/processed/b8a_kvm_same_l3/eval.json" \
+  --run "KVM Cross-CCX=data/processed/b8b_kvm_cross_ccx/eval.json" \
+  --out-csv data/processed/experiment_summary.csv \
+  --out-md data/processed/experiment_summary.md \
+  --plot figures/dudect_welch.pdf
+
+# Verify SHA-256 locks and equal-time victim invariants across captures:
+ls -la data/raw/local_runs/*/manifest.json
+grep -E '"scientific_stack"|"equal_time_passed"' data/processed/*/eval.json
+grep -E '"concurrent_overlap_pct"|"forced_idle_pct"|"total_transitions"|"verdict"' \
+  data/processed/b6_kvm_smt_distinct/overlap_report.json \
+  data/processed/b7_kvm_smt_2vcpu/overlap_report.json
+```
