@@ -1,0 +1,5 @@
+policy,repeats,total_threads,n_cpus,light_load_regime,median_duration_ms,p95_duration_ms,overhead_vs_baseline_pct,median_task_clock_ms,median_context_switches,median_cpu_migrations,median_cycles,median_instructions,median_ipc,cpu_utilization_ratio
+baseline_cookie0,30,2,32,true,790.6268,791.5665,0.00,789.3450,6.0,1.0,3150272370,3243602359,1.0296,0.9984
+same_cookie,30,2,32,true,791.0643,791.9850,0.06,789.5650,11.0,1.0,3151415068,3243691484,1.0293,0.9981
+distinct_cookies,30,2,32,true,820.9432,825.0015,3.83,399.5550,101.0,1.0,1593407057,3243699146,2.0357,0.4867
+different_core,30,2,32,true,399.5529,400.2263,-49.46,398.6500,2.0,1.0,1590867060,3243150232,2.0386,0.9977
