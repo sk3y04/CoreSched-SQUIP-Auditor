@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "run_id": "b1_calibration_n1_30",
+  "sealed_at_utc": "2026-11-29T21:24:03Z",
+  "metadata": {
+    "experiment": "B1_alu1_calibration",
+    "cpu": 7,
+    "timer": "auto",
+    "samples_per_n": 1000
+  },
+  "excluded_binaries": [],
+  "files": {
+    "calibration_n1_30.csv": "e2f81aa919c49ed25c173f57ee857afab98686ca3818c11c328a25e56214d751"
+  }
+}
