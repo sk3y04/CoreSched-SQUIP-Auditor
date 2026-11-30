@@ -168,14 +168,17 @@ class TestExperimentRunner(unittest.TestCase):
         for expected in (
             "b1_calibration_n1_30",
             "b4_kvm_smt_unisolated",
+            "b5_kvm_h1_scope_thread",
             "b6_kvm_smt_distinct",
             "b8a_kvm_same_l3 --regime kvm --topology same_l3 --smp 1 --policy unisolated",
             "b8b_kvm_cross_ccx --regime kvm --topology cross_ccx --smp 1 --policy unisolated",
             "b9_perf_4policy",
             "setpriv --reuid=",
             "compare-runs",
+            "B5 KVM H1 (--scope thread)",
             "KVM Same-L3",
             "KVM Cross-CCX",
+            "--out-full-csv data/processed/experiment_full_metrics.csv",
         ):
             self.assertIn(expected, text)
 

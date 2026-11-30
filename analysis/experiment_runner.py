@@ -1316,7 +1316,7 @@ def cmd_plan_suite(cfg: dict) -> int:
         "# KVM/QEMU cross-VM experiments",
         "make vms-start TOPO=smt SMP=1 && python3 analysis/experiment_runner.py sync-guests",
         "python3 analysis/experiment_runner.py run-experiment --run-id b4_kvm_smt_unisolated --regime kvm --topology smt --smp 1 --policy unisolated --with-trace",
-        "python3 analysis/experiment_runner.py run-experiment --run-id b5_kvm_scope_thread --regime kvm --topology smt --smp 1 --policy scope_thread --with-trace",
+        "python3 analysis/experiment_runner.py run-experiment --run-id b5_kvm_h1_scope_thread --regime kvm --topology smt --smp 1 --policy scope_thread --with-trace",
         "python3 analysis/experiment_runner.py run-experiment --run-id b6_kvm_smt_distinct --regime kvm --topology smt --smp 1 --policy distinct_cookies --with-trace --plot",
         "make vms-stop",
         "",
@@ -1334,7 +1334,7 @@ def cmd_plan_suite(cfg: dict) -> int:
         "",
         "# Cross-run synthesis & overlaid plots",
         "python3 analysis/contention_analyzer.py meta-summary --secondary-dir data/raw/secondary --out-csv data/processed/secondary_meta_summary.csv --plot figures/secondary_channels.pdf",
-        'python3 analysis/contention_analyzer.py compare-runs --run "Native Unisolated=data/processed/b2_native_unisolated/eval.json" --run "Native PR_SCHED_CORE=data/processed/b3_native_distinct/eval.json" --run "KVM Unisolated=data/processed/b4_kvm_smt_unisolated/eval.json" --overlap "KVM Unisolated=data/processed/b4_kvm_smt_unisolated/overlap_report.json" --run "KVM PR_SCHED_CORE=data/processed/b6_kvm_smt_distinct/eval.json" --overlap "KVM PR_SCHED_CORE=data/processed/b6_kvm_smt_distinct/overlap_report.json" --run "KVM 2-vCPU=data/processed/b7_kvm_smt_2vcpu/eval.json" --overlap "KVM 2-vCPU=data/processed/b7_kvm_smt_2vcpu/overlap_report.json" --run "KVM Same-L3=data/processed/b8a_kvm_same_l3/eval.json" --run "KVM Cross-CCX=data/processed/b8b_kvm_cross_ccx/eval.json" --out-csv data/processed/experiment_summary.csv --out-md data/processed/experiment_summary.md --plot figures/dudect_welch.pdf',
+        'python3 analysis/contention_analyzer.py compare-runs --run "B2 Native Unisolated=data/processed/b2_native_unisolated/eval.json" --run "B3 Native PR_SCHED_CORE=data/processed/b3_native_distinct/eval.json" --run "B4 KVM Unisolated=data/processed/b4_kvm_smt_unisolated/eval.json" --overlap "B4 KVM Unisolated=data/processed/b4_kvm_smt_unisolated/overlap_report.json" --run "B5 KVM H1 (--scope thread)=data/processed/b5_kvm_h1_scope_thread/eval.json" --overlap "B5 KVM H1 (--scope thread)=data/processed/b5_kvm_h1_scope_thread/overlap_report.json" --run "B6 KVM PR_SCHED_CORE=data/processed/b6_kvm_smt_distinct/eval.json" --overlap "B6 KVM PR_SCHED_CORE=data/processed/b6_kvm_smt_distinct/overlap_report.json" --run "B7 KVM 2-vCPU=data/processed/b7_kvm_smt_2vcpu/eval.json" --overlap "B7 KVM 2-vCPU=data/processed/b7_kvm_smt_2vcpu/overlap_report.json" --run "B8a KVM Same-L3=data/processed/b8a_kvm_same_l3/eval.json" --run "B8b KVM Cross-CCX=data/processed/b8b_kvm_cross_ccx/eval.json" --out-csv data/processed/experiment_summary.csv --out-full-csv data/processed/experiment_full_metrics.csv --out-md data/processed/experiment_summary.md --plot figures/dudect_welch.pdf',
     ]
     print("\n".join(steps))
     return EXIT_PASS

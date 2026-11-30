@@ -140,6 +140,48 @@ tar -C data/raw -xJf CoreSched-SQUIP-Auditor-raw-captures.tar.xz
 
 ---
 
+## Key Empirical Results
+
+Primary bare-metal experiments (**B1–B9**) were executed on an **AMD Ryzen Threadripper PRO 5955WX** (AMD Zen 3, `16C/32T`) host running headless Debian 13 (`trixie`, Linux 6.12 LTS with `CONFIG_SCHED_CORE=y`, `CONFIG_HZ=250`) and KVM/QEMU (`boost=0`, `performance` governor).
+
+### Hardware `ALU1` Calibration (`B1`)
+
+Single-thread `squip_probe` sweep (`N = 1..30` dependent `imulq` instructions, `1,000` samples per `N`, [`calibration_summary.json`](data/processed/b1_calibration_n1_30/calibration_summary.json)) reproduces the Zen 3 `ALU1` scheduler-queue stall knee at **`N = 23`**, where `median_aperf` jumps from `28.0` cycles (`N = 22`) to `119.0` cycles (`N = 23`, `+91.0` cycles), matching Gast et al. (2023).
+
+### Leakage & Temporal Isolation Matrix (`B2–B8b`)
+
+Full per-run outputs reside in [`experiment_summary.md`](data/processed/experiment_summary.md) and [`experiment_full_metrics.csv`](data/processed/experiment_full_metrics.csv):
+
+| Experiment / Policy | Mode / Verdict | Overlap % (`Case D`) | `max |t|` (`dudect`) | Held-Out Bal. Acc / Null 95% CI | $I_{\text{corr}}(X;Y)$ (bits) |
+| --- | --- | :---: | :---: | :---: | :---: |
+| **B2 Native Unisolated** | `unisolated` (`POSITIVE_CONTROL_CONFIRMED`) | — | `2307.6212` | `1.0000` / `[0.4559, 0.5439]` ($p=0.000999$) | `0.938381` (MM `0.021640`) |
+| **B3 Native PR_SCHED_CORE** | `isolated` (`ISOLATION_VERIFIED`) | — | `1.4852` | `0.4708` / `[0.4628, 0.5391]` ($p=0.952048$) | `0.004188` (MM `0.017382`) |
+| **B4 KVM Unisolated** | `unisolated` (`POSITIVE_CONTROL_CONFIRMED`) | 98.7409% (`50` Case D) | `168.4307` | `0.9960` / `[0.4600, 0.5440]` ($p=0.000999$) | `0.943018` (MM `0.021640`) |
+| **B5 KVM H1 (--scope thread)** | `unisolated` (`POSITIVE_CONTROL_CONFIRMED`) | 98.7998% (`54` Case D) | `173.2130` | `0.9960` / `[0.4560, 0.5440]` ($p=0.000999$) | `0.935031` (MM `0.021640`) |
+| **B6 KVM PR_SCHED_CORE** | `isolated` (`ISOLATION_VERIFIED`) | 0.0005% (`4952` Case D) | `1.4915` | `0.5137` / `[0.4615, 0.5377]` ($p=0.274725$) | `0.001652` (MM `0.021684`) |
+| **B7 KVM 2-vCPU** | `isolated` (`ISOLATION_VERIFIED`) | 0.0008% (`4958` Case D) | `1.0710` | `0.4773` / `[0.4693, 0.5339]` ($p=0.930070$) | `0.000000` (MM `0.021815`) |
+| **B8a KVM Same-L3** | `control` (`ISOLATION_VERIFIED`) | — | `2.1290` | `0.4837` / `[0.4557, 0.5438]` ($p=0.810190$) | `0.009024` (MM `0.021640`) |
+| **B8b KVM Cross-CCX** | `control` (`ISOLATION_VERIFIED`) | — | `1.2107` | `0.4651` / `[0.4611, 0.5372]` ($p=0.975025$) | `0.011959` (MM `0.021640`) |
+
+### Forced-Idle Performance Overhead (`B9`)
+
+Ftrace-free `perf stat` sweep (`30` repeats per policy, `2` threads on `32` logical CPUs, `light_load_regime = true`, [`perf_summary.csv`](data/processed/b9_perf_4policy/perf_summary.csv)):
+
+| Policy | Median Duration (ms) | Overhead vs. Baseline | Median IPC | CPU Utilization Ratio |
+| --- | :---: | :---: | :---: | :---: |
+| `baseline_cookie0` | `790.63` | `0.00%` | `1.03` | `0.9984` |
+| `same_cookie` | `791.06` | `+0.06%` | `1.03` | `0.9981` |
+| `distinct_cookies` | `820.94` | `+3.83%` | `2.04` | `0.4867` |
+| `different_core` | `399.55` | `-49.46%` | `2.04` | `0.9977` |
+
+### Measurement & Provenance Notes
+
+- **Window aggregation:** Final `eval.json` files were evaluated with `--window-agg mean` (whereas raw capture `manifest.json` records the runner's default `median`) to avoid discrete-step collapse under quantized KVM `rdtsc`.
+- **Victim equal-time audit:** `victim_equal_time_check` passes (`|t| <= 4.5`) across all isolated and spatial control runs (`B3`, `B6`, `B7`, `B8a`, `B8b`) as well as `B5`. In unisolated `B2` and `B4`, small `1.4–2.7 µs` (`~0.03–0.06%`) median shifts arise from reciprocal `ALU1` contention during SMT co-execution and were audited with `--allow-unequal-victim-time`.
+- **Forced-idle corroboration:** Where `/proc/<tid>/sched` `core_forceidle_sum` is unavailable (`null` in capture manifests), forced-idle isolation in `B6` and `B7` is corroborated jointly by `cookie_audit.json` (zero `0x0` threads across all `CPU <N>/KVM` and worker threads) and `trace_overlap_verifier.py` (`2,452` / `2,428` runnable preemptions to `swapper` vs. `0` in `B4`/`B5`, `forced_idle ≈ 99.95%`, `median_slice_ms ≈ 4.00 ms` at `CONFIG_HZ=250`, computed from the trace `x86-tsc` frequency `3.992 GHz`).
+
+---
+
 ## 3-State Fail-Closed Exit Contract
 
 Auditors never mistake a broken or inconclusive measurement for verified isolation:
