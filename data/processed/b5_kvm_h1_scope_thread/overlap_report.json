@@ -1,0 +1,69 @@
+{
+  "schema_version": 1,
+  "trace_sha256": "75a246f37e7b018c6f0a5366cbc4132a90acdc3b2faf5adada8c85f00fd9bffe",
+  "timestamp_mode": "x86-tsc",
+  "tsc_freq_hz": 3992498000.0,
+  "victim_cpu": 7,
+  "observer_cpu": 23,
+  "env_timing": {
+    "env_audit_path": "env/manifests/environment_audit.json",
+    "config_hz": 250,
+    "tick_ms": 4.0,
+    "base_slice_ns": 2800000,
+    "base_slice_ms": 2.8,
+    "tsc_freq_ghz": 4.579269,
+    "source": "environment_audit.json"
+  },
+  "total_window_ns": 4929349455,
+  "victim_domain_ns": 4870201323,
+  "observer_domain_ns": 4929336521,
+  "victim_idle_swapper_ns": 59142140,
+  "observer_idle_swapper_ns": 0,
+  "overlap": {
+    "concurrent_overlap_ns": 4870188389,
+    "concurrent_overlap_pct": 98.79982,
+    "concurrent_overlap_of_active_pct": 98.79982,
+    "max_overlap_window_ns": 2849775624,
+    "overlap_event_count": 30,
+    "threshold_pct": 0.5
+  },
+  "forced_idle": {
+    "forced_idle_ns": 59142140,
+    "forced_idle_pct": 1.199796,
+    "victim_forced_idle_ns": 59142140,
+    "observer_forced_idle_ns": 0
+  },
+  "case_d": {
+    "victim_cpu": {
+      "to_idle": 27,
+      "from_idle": 27,
+      "runnable_to_idle": 0,
+      "voluntary_to_idle": 27,
+      "total": 54
+    },
+    "observer_cpu": {
+      "to_idle": 0,
+      "from_idle": 0,
+      "runnable_to_idle": 0,
+      "voluntary_to_idle": 0,
+      "total": 0
+    },
+    "total_transitions": 54,
+    "runnable_preemptions_to_idle": 0,
+    "voluntary_sleep_to_idle": 27
+  },
+  "cadence": {
+    "domain_slice_count": 31,
+    "median_slice_ms": 0.075281,
+    "p95_slice_ms": 2416.334314,
+    "expected_tick_ms": 4.0,
+    "base_slice_ms": 2.8
+  },
+  "verdict": "OVERLAP_VIOLATION",
+  "exit_code": 1,
+  "limitations": [
+    "sched_switch intervals observe OS scheduling quanta and cannot directly observe nanosecond hardware ALU1 queue occupancy without microarchitectural probing.",
+    "Microsecond-scale overlap windows can occur during reschedule IPI delivery before VMEXIT completes.",
+    "sched_switch alone cannot distinguish voluntary HLT/IO idle from Core Scheduling forced-idle (rq->core_forceidle_count); corroborate with PR_SCHED_CORE cookie audit and /proc/<tid>/sched core_forceidle_sum deltas."
+  ]
+}
