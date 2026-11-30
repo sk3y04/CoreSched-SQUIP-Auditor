@@ -25,7 +25,10 @@ CoreSched-SQUIP-Auditor/
 ├── src/                            # C11 tools: coresched_ctl.c, squip_probe.c, victim_workload.c, ptp_sync.c
 ├── analysis/                       # Python statistical engine, trace overlap verifier & experiment runner
 ├── data/
-│   └── raw/secondary/              # Public reference benchmark CSVs + SHA-256 manifest.json
+│   ├── processed/                  # Reproducible JSON/CSV/Markdown empirical summaries
+│   └── raw/
+│       ├── local_runs/             # Per-run SHA-256 manifest.json & cookie_audit.json (raw archive in Releases)
+│       └── secondary/              # Public reference benchmark CSVs + SHA-256 manifest.json
 ├── docs/
 │   ├── DEBIAN_EXECUTION_RUNBOOK.md # Ordered bare-metal Debian 13 KVM execution runbook
 │   └── TECHNICAL_THEORY_AND_EQUATIONS.md # Zen 3 ALU1, objdump -d proof, PR_SCHED_CORE & dudect/MI maths
@@ -127,7 +130,13 @@ See [`env/HOST_INSTALL.md`](env/HOST_INSTALL.md) for bare-metal Debian 13 instal
 
 ### 5. Primary Experimental Data & Reproducibility
 
-Compact processed summaries (`data/processed/`) and per-run SHA-256 provenance files (`data/raw/local_runs/*/manifest.json` and `cookie_audit.json`) are kept lightweight for Git tracking, while multi-hundred-megabyte raw captures (`observer_raw.csv`, `victim_labels.csv`, `trace_report.txt`) are ignored by `.gitignore` and should be distributed as a compressed `.tar.xz` GitHub Release asset verified against those SHA-256 manifests.
+Compact processed summaries (`data/processed/`) and per-run SHA-256 provenance files (`data/raw/local_runs/*/manifest.json` and `cookie_audit.json`) are tracked directly in Git, while multi-hundred-megabyte raw captures (`observer_raw.csv`, `victim_labels.csv`, `trace_report.txt`) are published in the [**v1.0.0 GitHub Release**](https://github.com/sk3y04/CoreSched-SQUIP-Auditor/releases/tag/v1.0.0) (`CoreSched-SQUIP-Auditor-raw-captures.tar.xz`, 68 MB):
+
+```bash
+# Download CoreSched-SQUIP-Auditor-raw-captures.tar.xz from the v1.0.0 release, verify SHA-256, and extract:
+echo "d17da125eee3c4536d9409b9015038cf2acfc4cfe95b7f7903777a86b497c471  CoreSched-SQUIP-Auditor-raw-captures.tar.xz" | sha256sum -c -
+tar -C data/raw -xJf CoreSched-SQUIP-Auditor-raw-captures.tar.xz
+```
 
 ---
 
