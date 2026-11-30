@@ -12,7 +12,7 @@ data/raw/local_runs/*/*
 !data/raw/local_runs/*/manifest.json
 !data/raw/local_runs/*/cookie_audit.json
 data/processed/*.tmp
-figures/
+/figures/
 *.dat
 
 # Host-specific provisioning manifests (keep directory marker)
@@ -34,3 +34,6 @@ __pycache__/
 # Keep attributed public reference datasets tracked
 !data/raw/secondary/
 !data/raw/secondary/**
+
+# Local-only personal, academic, and private working files
+local/

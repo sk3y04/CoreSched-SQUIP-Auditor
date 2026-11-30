@@ -79,6 +79,7 @@ class TestRepoHygiene(unittest.TestCase):
             "!data/raw/local_runs/*/manifest.json",
             "env/manifests/*",
             "!env/manifests/.gitkeep",
+            "local/",
         ):
             self.assertIn(required, gi)
 
@@ -119,6 +120,7 @@ class TestRepoHygiene(unittest.TestCase):
             REPO_ROOT / "analysis" / "trace_overlap_verifier.py",
             REPO_ROOT / "analysis" / "contention_analyzer.py",
             REPO_ROOT / "analysis" / "experiment_runner.py",
+            REPO_ROOT / "analysis" / "infographic_generator.py",
         ]
         for path in scripts + MD_FILES:
             for lineno, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
@@ -152,8 +154,15 @@ class TestRepoHygiene(unittest.TestCase):
             if p.is_file()
             and ".git" not in p.parts
             and "__pycache__" not in p.parts
+            and not p.is_relative_to(REPO_ROOT / "local")
+            and not (p.is_relative_to(REPO_ROOT / "env" / "manifests") and p.name != ".gitkeep")
+            and not p.is_relative_to(REPO_ROOT / "figures")
+            and not (
+                p.is_relative_to(REPO_ROOT / "data" / "raw" / "local_runs")
+                and p.name not in {"manifest.json", "cookie_audit.json"}
+            )
             and p.name != "test_repo_hygiene.py"
-            and p.suffix in {".c", ".py", ".sh", ".toml", ".md", ".csv", ".json", ""}
+            and p.suffix in {".c", ".py", ".sh", ".toml", ".md", ".csv", ".json", ".drawio", ".svg", ""}
         ]
         for path in audit_files:
             if path.name not in {"Makefile", "LICENSE", ".gitignore"} and path.suffix == "":
@@ -205,6 +214,8 @@ class TestRepoHygiene(unittest.TestCase):
             for p in REPO_ROOT.rglob("*.md")
             if ".git" not in p.parts
             and not p.is_relative_to(REPO_ROOT / "data" / "processed")
+            and not p.is_relative_to(REPO_ROOT / "local")
+            and not p.is_relative_to(REPO_ROOT / "figures")
         }
         self.assertEqual(discovered, set(MD_FILES))
 

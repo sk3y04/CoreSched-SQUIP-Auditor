@@ -1,0 +1,132 @@
+<?xml version='1.0' encoding='utf-8'?>
+<mxfile host="app.diagrams.net" agent="CoreSched-SQUIP-Auditor" version="24.7.17" type="device">
+  <diagram id="arch" name="System &amp; Hardware Topology Architecture">
+    <mxGraphModel dx="1422" dy="794" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="1240" pageHeight="860" math="0" shadow="0">
+      <root>
+        <mxCell id="0" />
+        <mxCell id="1" parent="0" />
+        <mxCell id="v_2" value="&lt;b&gt;CoreSched-SQUIP-Auditor — System &amp;amp; AMD Zen 3 Topology Architecture&lt;/b&gt;" style="fontFamily=Helvetica;html=1;whiteSpace=wrap;rounded=1;arcSize=8;fillColor=#1B365D;strokeColor=#0F2342;strokeWidth=1.5;fontColor=#FFFFFF;fontSize=15;fontStyle=1;align=center;verticalAlign=middle;" vertex="1" parent="1">
+          <mxGeometry x="20" y="20" width="1200" height="48" as="geometry" />
+        </mxCell>
+        <mxCell id="v_3" value="Layer 1 — Host Control &amp;amp; Orchestration Plane (Confined to Host Slice CPUs 0–5, 9–21 | irqaffinity=0-5,9-21 | boost=0 | 0 GB swap)" style="fontFamily=Helvetica;html=1;whiteSpace=wrap;rounded=1;arcSize=6;fillColor=#F8FAFC;strokeColor=#1B365D;strokeWidth=1.5;fontColor=#1B365D;fontSize=12;fontStyle=1;align=left;verticalAlign=top;spacingLeft=12;spacingTop=8;" vertex="1" parent="1">
+          <mxGeometry x="20" y="84" width="1200" height="154" as="geometry" />
+        </mxCell>
+        <mxCell id="v_4" value="&lt;b&gt;Module 0: Lab-as-Code&lt;/b&gt;&lt;br/&gt;&lt;code&gt;env/lab.toml&lt;/code&gt;, &lt;code&gt;bootstrap_host.sh&lt;/code&gt;,&lt;br/&gt;&lt;code&gt;env/labctl.py preflight&lt;/code&gt;&lt;br/&gt;&lt;i&gt;(Debian 13 lock; forbids isolcpus=)&lt;/i&gt;" style="fontFamily=Helvetica;html=1;whiteSpace=wrap;rounded=1;arcSize=10;fillColor=#EBF3FA;strokeColor=#2563EB;strokeWidth=1.5;fontColor=#1E293B;fontSize=11;align=center;verticalAlign=middle;spacing=6;" vertex="1" parent="v_3">
+          <mxGeometry x="24" y="42" width="360" height="94" as="geometry" />
+        </mxCell>
+        <mxCell id="v_5" value="&lt;b&gt;Module 1: CoreSched Enforcer&lt;/b&gt;&lt;br/&gt;&lt;code&gt;src/coresched_ctl.c&lt;/code&gt;&lt;br/&gt;&lt;code&gt;PR_SCHED_CORE_SCOPE_THREAD_GROUP&lt;/code&gt;&lt;br/&gt;&lt;i&gt;(/proc/&amp;lt;PID&amp;gt;/task/ audit -&amp;gt; cookie_audit.json)&lt;/i&gt;" style="fontFamily=Helvetica;html=1;whiteSpace=wrap;rounded=1;arcSize=10;fillColor=#EBF3FA;strokeColor=#2563EB;strokeWidth=1.5;fontColor=#1E293B;fontSize=11;align=center;verticalAlign=middle;spacing=6;" vertex="1" parent="v_3">
+          <mxGeometry x="420" y="42" width="360" height="94" as="geometry" />
+        </mxCell>
+        <mxCell id="v_6" value="&lt;b&gt;Module 4: Experiment Runner&lt;/b&gt;&lt;br/&gt;&lt;code&gt;analysis/experiment_runner.py&lt;/code&gt;&lt;br/&gt;SSH/PTP sync, &lt;code&gt;trace-cmd&lt;/code&gt; (x86-tsc),&lt;br/&gt;&lt;code&gt;perf stat&lt;/code&gt; &amp;amp; SHA-256 sealing" style="fontFamily=Helvetica;html=1;whiteSpace=wrap;rounded=1;arcSize=10;fillColor=#EBF3FA;strokeColor=#2563EB;strokeWidth=1.5;fontColor=#1E293B;fontSize=11;align=center;verticalAlign=middle;spacing=6;" vertex="1" parent="v_3">
+          <mxGeometry x="816" y="42" width="360" height="94" as="geometry" />
+        </mxCell>
+        <mxCell id="v_7" value="Layer 2 — Bare-Metal Linux 6.12 LTS (6.12.118+deb13-squip-amd64: CONFIG_SCHED_CORE=y, CONFIG_HZ=250, EEVDF) on AMD Threadripper PRO 5955WX (16C/32T, Zen 3)" style="fontFamily=Helvetica;html=1;whiteSpace=wrap;rounded=1;arcSize=6;fillColor=#F8FAFC;strokeColor=#1B365D;strokeWidth=1.5;fontColor=#1B365D;fontSize=12;fontStyle=1;align=left;verticalAlign=top;spacingLeft=12;spacingTop=8;" vertex="1" parent="1">
+          <mxGeometry x="20" y="258" width="1200" height="340" as="geometry" />
+        </mxCell>
+        <mxCell id="v_8" value="Physical Core 7 — Primary SMT Isolation Pair (TOPO=smt)" style="fontFamily=Helvetica;html=1;whiteSpace=wrap;rounded=1;arcSize=6;fillColor=#FFFFFF;strokeColor=#2563EB;strokeWidth=1.5;fontColor=#1E3A8A;fontSize=11;fontStyle=1;align=left;verticalAlign=top;spacingLeft=10;spacingTop=6;" vertex="1" parent="v_7">
+          <mxGeometry x="24" y="42" width="740" height="278" as="geometry" />
+        </mxCell>
+        <mxCell id="v_9" value="&lt;b&gt;CPU 7 (SMT Sibling 0)&lt;/b&gt;&lt;br/&gt;&lt;b&gt;Victim VM (&lt;code&gt;CPU 0/KVM&lt;/code&gt;)&lt;/b&gt;&lt;br/&gt;Cookie A != 0x0 (Thread Group)&lt;br/&gt;&lt;code&gt;victim_workload&lt;/code&gt; (&lt;code&gt;/dev/urandom&lt;/code&gt; 0/1)" style="fontFamily=Helvetica;html=1;whiteSpace=wrap;rounded=1;arcSize=10;fillColor=#ECFDF5;strokeColor=#059669;strokeWidth=1.5;fontColor=#064E3B;fontSize=11;align=center;verticalAlign=middle;spacing=6;" vertex="1" parent="v_8">
+          <mxGeometry x="20" y="36" width="330" height="96" as="geometry" />
+        </mxCell>
+        <mxCell id="v_10" value="&lt;b&gt;CPU 23 (SMT Sibling 1)&lt;/b&gt;&lt;br/&gt;&lt;b&gt;Observer VM (&lt;code&gt;CPU 0/KVM&lt;/code&gt;)&lt;/b&gt;&lt;br/&gt;Cookie B != A (Thread Group)&lt;br/&gt;&lt;code&gt;squip_probe&lt;/code&gt; (5x&lt;code&gt;sqrtsd&lt;/code&gt; + N*&lt;code&gt;imulq&lt;/code&gt; + &lt;code&gt;rdpru/rdtsc&lt;/code&gt;)" style="fontFamily=Helvetica;html=1;whiteSpace=wrap;rounded=1;arcSize=10;fillColor=#ECFDF5;strokeColor=#059669;strokeWidth=1.5;fontColor=#064E3B;fontSize=11;align=center;verticalAlign=middle;spacing=6;" vertex="1" parent="v_8">
+          <mxGeometry x="390" y="36" width="330" height="96" as="geometry" />
+        </mxCell>
+        <mxCell id="v_11" value="&lt;b&gt;Core Scheduler Temporal Gate (Case D Forced-Idle)&lt;/b&gt;&lt;br/&gt;Reschedule IPI forces sibling onto &lt;code&gt;swapper&lt;/code&gt; (idle) when Cookie A != Cookie B | 4.00 ms quanta (250 Hz) | 0.0005% overlap (B6)" style="fontFamily=Helvetica;html=1;whiteSpace=wrap;rounded=1;arcSize=10;fillColor=#FFFBEB;strokeColor=#D97706;strokeWidth=1.5;fontColor=#78350F;fontSize=11;align=center;verticalAlign=middle;spacing=6;" vertex="1" parent="v_8">
+          <mxGeometry x="20" y="148" width="700" height="52" as="geometry" />
+        </mxCell>
+        <mxCell id="v_12" value="&lt;b&gt;Shared Zen 3 Microarchitectural Hardware: ALU1 24-Entry Scheduler Queue&lt;/b&gt;&lt;br/&gt;Watermark = 18 entries | Stall knee calibrated at N = 23 &lt;code&gt;imulq&lt;/code&gt; | &lt;code&gt;CVE-2021-46778&lt;/code&gt; / &lt;code&gt;AMD-SB-1039&lt;/code&gt;" style="fontFamily=Helvetica;html=1;whiteSpace=wrap;rounded=1;arcSize=10;fillColor=#FEF2F2;strokeColor=#DC2626;strokeWidth=1.5;fontColor=#7F1D1D;fontSize=11;align=center;verticalAlign=middle;spacing=6;" vertex="1" parent="v_8">
+          <mxGeometry x="20" y="214" width="700" height="50" as="geometry" />
+        </mxCell>
+        <mxCell id="v_13" value="Spatial Negative Controls (Disjoint Physical Cores)" style="fontFamily=Helvetica;html=1;whiteSpace=wrap;rounded=1;arcSize=6;fillColor=#FFFFFF;strokeColor=#475569;strokeWidth=1.5;fontColor=#334155;fontSize=11;fontStyle=1;align=left;verticalAlign=top;spacingLeft=10;spacingTop=6;" vertex="1" parent="v_7">
+          <mxGeometry x="792" y="42" width="384" height="278" as="geometry" />
+        </mxCell>
+        <mxCell id="v_14" value="&lt;b&gt;CPU 6 (Physical Core 6 — Shared CCX / L3)&lt;/b&gt;&lt;br/&gt;&lt;code&gt;TOPO=same_l3&lt;/code&gt; Control (Run B8a)&lt;br/&gt;Victim CPU 7 vs. Observer CPU 6 (Unisolated)&lt;br/&gt;&lt;i&gt;Result: |t| = 2.13 (No ALU1 sharing)&lt;/i&gt;" style="fontFamily=Helvetica;html=1;whiteSpace=wrap;rounded=1;arcSize=10;fillColor=#F1F5F9;strokeColor=#475569;strokeWidth=1.5;fontColor=#1E293B;fontSize=11;align=center;verticalAlign=middle;spacing=6;" vertex="1" parent="v_13">
+          <mxGeometry x="20" y="44" width="344" height="92" as="geometry" />
+        </mxCell>
+        <mxCell id="v_15" value="&lt;b&gt;CPU 8 (Physical Core 8 — Disjoint CCX)&lt;/b&gt;&lt;br/&gt;&lt;code&gt;TOPO=cross_ccx&lt;/code&gt; Control (Run B8b)&lt;br/&gt;Victim CPU 7 vs. Observer CPU 8 (Unisolated)&lt;br/&gt;&lt;i&gt;Result: |t| = 1.21 (Disjoint L3 &amp;amp; ALU1)&lt;/i&gt;" style="fontFamily=Helvetica;html=1;whiteSpace=wrap;rounded=1;arcSize=10;fillColor=#F1F5F9;strokeColor=#475569;strokeWidth=1.5;fontColor=#1E293B;fontSize=11;align=center;verticalAlign=middle;spacing=6;" vertex="1" parent="v_13">
+          <mxGeometry x="20" y="156" width="344" height="92" as="geometry" />
+        </mxCell>
+        <mxCell id="v_16" value="Layer 3 — Immutable Provenance &amp;amp; Statistical Verification Plane" style="fontFamily=Helvetica;html=1;whiteSpace=wrap;rounded=1;arcSize=6;fillColor=#F8FAFC;strokeColor=#1B365D;strokeWidth=1.5;fontColor=#1B365D;fontSize=12;fontStyle=1;align=left;verticalAlign=top;spacingLeft=12;spacingTop=8;" vertex="1" parent="1">
+          <mxGeometry x="20" y="618" width="1200" height="162" as="geometry" />
+        </mxCell>
+        <mxCell id="v_17" value="&lt;b&gt;Immutable Raw Data &amp;amp; SHA-256 Manifests&lt;/b&gt;&lt;br/&gt;&lt;code&gt;data/raw/secondary/&lt;/code&gt; (Reference Literature)&lt;br/&gt;&lt;code&gt;data/raw/local_runs/&lt;/code&gt; (B1–B9 + &lt;code&gt;manifest.json&lt;/code&gt;)" style="fontFamily=Helvetica;html=1;whiteSpace=wrap;rounded=1;arcSize=10;fillColor=#F1F5F9;strokeColor=#475569;strokeWidth=1.5;fontColor=#1E293B;fontSize=11;align=center;verticalAlign=middle;spacing=6;" vertex="1" parent="v_16">
+          <mxGeometry x="24" y="42" width="360" height="100" as="geometry" />
+        </mxCell>
+        <mxCell id="v_18" value="&lt;b&gt;Module 2: Trace Overlap Verifier&lt;/b&gt;&lt;br/&gt;&lt;code&gt;analysis/trace_overlap_verifier.py&lt;/code&gt;&lt;br/&gt;Sweep-line &lt;code&gt;[t_in, t_out]&lt;/code&gt; @ &lt;code&gt;3.992498 GHz&lt;/code&gt; TSC&lt;br/&gt;&lt;i&gt;Asserts overlap &amp;lt;= 0.5% &amp;amp; Case D R ==&amp;gt; swapper&lt;/i&gt;" style="fontFamily=Helvetica;html=1;whiteSpace=wrap;rounded=1;arcSize=10;fillColor=#EBF3FA;strokeColor=#2563EB;strokeWidth=1.5;fontColor=#1E293B;fontSize=11;align=center;verticalAlign=middle;spacing=6;" vertex="1" parent="v_16">
+          <mxGeometry x="420" y="42" width="360" height="100" as="geometry" />
+        </mxCell>
+        <mxCell id="v_19" value="&lt;b&gt;Module 3A: Statistical &amp;amp; Visual Engine&lt;/b&gt;&lt;br/&gt;&lt;code&gt;contention_analyzer.py&lt;/code&gt; &amp;amp; &lt;code&gt;infographic_generator.py&lt;/code&gt;&lt;br/&gt;&lt;code&gt;dudect&lt;/code&gt; Welch's &lt;i&gt;t&lt;/i&gt;, 50/50 ROC-AUC, KS &lt;i&gt;D&lt;/i&gt;, MW &lt;i&gt;U&lt;/i&gt;,&lt;br/&gt;1,000-perm CI, &lt;i&gt;I&lt;/i&gt;&lt;sub&gt;corr&lt;/sub&gt;, PDF/SVG Figures" style="fontFamily=Helvetica;html=1;whiteSpace=wrap;rounded=1;arcSize=10;fillColor=#EBF3FA;strokeColor=#2563EB;strokeWidth=1.5;fontColor=#1E293B;fontSize=11;align=center;verticalAlign=middle;spacing=6;" vertex="1" parent="v_16">
+          <mxGeometry x="816" y="42" width="360" height="100" as="geometry" />
+        </mxCell>
+        <mxCell id="v_20" value="&lt;b&gt;3-State Fail-Closed Exit Contract:&lt;/b&gt;   [Exit 0] Verified Pass (distinct non-zero cookies, overlap &amp;lt;= 0.5%, expected control/isolation outcome)   |   [Exit 1] Isolation Failure (0x0 cookie leak, A == B, overlap &amp;gt; 0.5%, or |t| &amp;gt; 4.5 under isolation)   |   [Exit 2] Inconclusive / Cannot Tell (failed preflight, invalid CSV, unequal victim time, or failed positive control)" style="fontFamily=Helvetica;html=1;whiteSpace=wrap;rounded=1;arcSize=8;fillColor=#F1F5F9;strokeColor=#94A3B8;strokeWidth=1;fontColor=#334155;fontSize=10;align=center;verticalAlign=middle;" vertex="1" parent="1">
+          <mxGeometry x="20" y="796" width="1200" height="44" as="geometry" />
+        </mxCell>
+        <mxCell id="e_21" value="host audit" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#334155;strokeWidth=1.5;endArrow=block;endFill=1;fontFamily=Helvetica;fontSize=10;fontColor=#1E293B;labelBackgroundColor=#FFFFFF;" edge="1" parent="1" source="v_4" target="v_5">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_22" value="cookie_audit.json" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#334155;strokeWidth=1.5;endArrow=block;endFill=1;fontFamily=Helvetica;fontSize=10;fontColor=#1E293B;labelBackgroundColor=#FFFFFF;" edge="1" parent="1" source="v_5" target="v_6">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_23" value="PR_SCHED_CORE_CREATE" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#059669;strokeWidth=1.5;endArrow=block;endFill=1;fontFamily=Helvetica;fontSize=10;fontColor=#065F46;fontStyle=1;labelBackgroundColor=#FFFFFF;" edge="1" parent="1" source="v_5" target="v_9">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="620" y="246" />
+              <mxPoint x="209" y="246" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e_24" value="orchestrate" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#334155;strokeWidth=1.5;endArrow=block;endFill=1;fontFamily=Helvetica;fontSize=10;fontColor=#1E293B;labelBackgroundColor=#FFFFFF;" edge="1" parent="1" source="v_6" target="v_10">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="1016" y="246" />
+              <mxPoint x="579" y="246" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e_25" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#D97706;strokeWidth=1.5;endArrow=block;endFill=1;fontFamily=Helvetica;fontSize=10;fontColor=#92400E;fontStyle=1;labelBackgroundColor=#FFFFFF;" edge="1" parent="1" source="v_9" target="v_11">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="209" y="438" />
+              <mxPoint x="209" y="448" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e_26" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#D97706;strokeWidth=1.5;endArrow=block;endFill=1;fontFamily=Helvetica;fontSize=10;fontColor=#92400E;fontStyle=1;labelBackgroundColor=#FFFFFF;" edge="1" parent="1" source="v_10" target="v_11">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="579" y="438" />
+              <mxPoint x="579" y="448" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e_27" value="mutual exclusion" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#DC2626;strokeWidth=1.5;endArrow=block;endFill=1;fontFamily=Helvetica;fontSize=10;fontColor=#991B1B;fontStyle=1;labelBackgroundColor=#FFFFFF;" edge="1" parent="1" source="v_11" target="v_12">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_28" value="seal-run" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#334155;strokeWidth=1.5;endArrow=block;endFill=1;fontFamily=Helvetica;fontSize=10;fontColor=#1E293B;labelBackgroundColor=#FFFFFF;" edge="1" parent="1" source="v_6" target="v_17">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="1210" y="173" />
+              <mxPoint x="1210" y="608" />
+              <mxPoint x="224" y="608" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e_29" value="trace_report.txt" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#334155;strokeWidth=1.5;endArrow=block;endFill=1;fontFamily=Helvetica;fontSize=10;fontColor=#1E293B;labelBackgroundColor=#FFFFFF;" edge="1" parent="1" source="v_17" target="v_18">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_30" value="overlap_report.json" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#334155;strokeWidth=1.5;endArrow=block;endFill=1;fontFamily=Helvetica;fontSize=10;fontColor=#1E293B;labelBackgroundColor=#FFFFFF;" edge="1" parent="1" source="v_18" target="v_19">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_31" value="observer_raw.csv" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#334155;strokeWidth=1.5;endArrow=block;endFill=1;fontFamily=Helvetica;fontSize=10;fontColor=#1E293B;labelBackgroundColor=#FFFFFF;" edge="1" parent="1" source="v_17" target="v_19">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="224" y="772" />
+              <mxPoint x="1016" y="772" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+</mxfile>

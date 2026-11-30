@@ -14,6 +14,7 @@ It combines deterministic Lab-as-Code host/VM provisioning, C11 trust-cookie enf
 | **CoreSched Controller** | [`src/coresched_ctl.c`](src/coresched_ctl.c) | Enforces `PR_SCHED_CORE_SCOPE_THREAD_GROUP` across every `/proc/<PID>/task/<TID>`, audits `PR_SCHED_CORE_GET`, detects `0x0` vCPU cookie leaks, and outputs `cookie_audit.json`. |
 | **Trace Overlap Verifier** | [`analysis/trace_overlap_verifier.py`](analysis/trace_overlap_verifier.py) | Reconstructs `x86-tsc` `sched_switch` `[t_in, t_out]` execution intervals on sibling logical CPUs, detects Case D `swapper` forced-idle transitions, and outputs `overlap_report.json`. |
 | **Statistical Analyzer** | [`analysis/contention_analyzer.py`](analysis/contention_analyzer.py) | Streaming `.csv`/`.csv.gz`/`.csv.xz` statistical engine (`dudect` Welch's $t$, KS $D$, Mann–Whitney $U$, Cohen's $d$, ROC-AUC, 1,000-permutation CI, $I_{\text{corr}}$, `victim_equal_time_check`) + vector PDF plotting. |
+| **Infographic Generator** | [`analysis/infographic_generator.py`](analysis/infographic_generator.py) | Multi-panel vector PDF/SVG figure renderer (`secondary-dashboard`, `experiment-dashboard`, `distribution-panel`, `distribution-comparison`, `timeline-comparison`). |
 | **Probe, Victim & PTP** | [`src/squip_probe.c`](src/squip_probe.c), [`src/victim_workload.c`](src/victim_workload.c), [`src/ptp_sync.c`](src/ptp_sync.c) | Unprivileged `sqrtsd` + $N \in \{1..30\}$ `imulq` + `rdpru`/`rdtsc` probe (`objdump -d` verified), `/dev/urandom`-randomised equal-time binary victim, and `/dev/ptp0` KVM clock synchroniser. |
 | **Experiment Runner** | [`analysis/experiment_runner.py`](analysis/experiment_runner.py) | End-to-end native and KVM/QEMU experiment orchestrator (`sync-guests`, `run-calibration`, `run-experiment`, `run-perf-policies`, `plan-suite`, `seal-run`). |
 
@@ -31,7 +32,9 @@ CoreSched-SQUIP-Auditor/
 │       └── secondary/              # Public reference benchmark CSVs + SHA-256 manifest.json
 ├── docs/
 │   ├── DEBIAN_EXECUTION_RUNBOOK.md # Ordered bare-metal Debian 13 KVM execution runbook
-│   └── TECHNICAL_THEORY_AND_EQUATIONS.md # Zen 3 ALU1, objdump -d proof, PR_SCHED_CORE & dudect/MI maths
+│   ├── TECHNICAL_THEORY_AND_EQUATIONS.md # Zen 3 ALU1, objdump -d proof, PR_SCHED_CORE & dudect/MI maths
+│   ├── diagrams/                   # Architecture, workflow, and UML diagrams (.drawio)
+│   └── figures/                    # Curated vector SVG figures rendered from verified captures
 └── tests/                          # Offline unit, negative-fixture, disassembly, and hygiene suites
 ```
 
@@ -122,6 +125,32 @@ python3 analysis/contention_analyzer.py analyze-run \
 
 # Evaluate the reference secondary dataset (divide-and-surrender 10k sample):
 make analyze-secondary
+
+# Render multi-panel PDF/SVG figures into figures/:
+python3 analysis/infographic_generator.py secondary-dashboard \
+  --out-pdf figures/secondary_dashboard.pdf --out-svg figures/secondary_dashboard.svg
+
+python3 analysis/infographic_generator.py experiment-dashboard \
+  --calibration-json data/processed/b1_calibration_n1_30/calibration_summary.json \
+  --overlap-json data/processed/b6_kvm_smt_distinct/overlap_report.json \
+  --unisolated-json data/processed/b4_kvm_smt_unisolated/eval.json \
+  --isolated-json data/processed/b6_kvm_smt_distinct/eval.json \
+  --perf-csv data/raw/local_runs/b9_perf_4policy/perf_policies.csv \
+  --out-pdf figures/experiment_dashboard.pdf --out-svg figures/experiment_dashboard.svg
+
+python3 analysis/infographic_generator.py distribution-comparison \
+  --unisolated-samples data/raw/local_runs/b4_kvm_smt_unisolated/observer_raw.csv \
+  --unisolated-labels data/raw/local_runs/b4_kvm_smt_unisolated/victim_labels.csv \
+  --isolated-samples data/raw/local_runs/b6_kvm_smt_distinct/observer_raw.csv \
+  --isolated-labels data/raw/local_runs/b6_kvm_smt_distinct/victim_labels.csv \
+  --out-pdf figures/distribution_before_after.pdf --out-svg figures/distribution_before_after.svg
+
+python3 analysis/infographic_generator.py timeline-comparison \
+  --broken-intervals data/processed/b5_kvm_h1_scope_thread/sched_intervals.csv \
+  --broken-report data/processed/b5_kvm_h1_scope_thread/overlap_report.json \
+  --isolated-intervals data/processed/b6_kvm_smt_distinct/sched_intervals.csv \
+  --isolated-report data/processed/b6_kvm_smt_distinct/overlap_report.json \
+  --out-pdf figures/h1_vs_isolated_timeline.pdf --out-svg figures/h1_vs_isolated_timeline.svg
 ```
 
 ### 4. Bare-Metal Debian 13 KVM Lab Workflow
@@ -144,6 +173,8 @@ tar -C data/raw -xJf CoreSched-SQUIP-Auditor-raw-captures.tar.xz
 
 Primary bare-metal experiments (**B1–B9**) were executed on an **AMD Ryzen Threadripper PRO 5955WX** (AMD Zen 3, `16C/32T`) host running headless Debian 13 (`trixie`, Linux 6.12 LTS with `CONFIG_SCHED_CORE=y`, `CONFIG_HZ=250`) and KVM/QEMU (`boost=0`, `performance` governor).
 
+![Bare-Metal Zen 3 Verification Summary](docs/figures/experiment_dashboard.svg)
+
 ### Hardware `ALU1` Calibration (`B1`)
 
 Single-thread `squip_probe` sweep (`N = 1..30` dependent `imulq` instructions, `1,000` samples per `N`, [`calibration_summary.json`](data/processed/b1_calibration_n1_30/calibration_summary.json)) reproduces the Zen 3 `ALU1` scheduler-queue stall knee at **`N = 23`**, where `median_aperf` jumps from `28.0` cycles (`N = 22`) to `119.0` cycles (`N = 23`, `+91.0` cycles), matching Gast et al. (2023).
@@ -163,6 +194,10 @@ Full per-run outputs reside in [`experiment_summary.md`](data/processed/experime
 | **B8a KVM Same-L3** | `control` (`ISOLATION_VERIFIED`) | — | `2.1290` | `0.4837` / `[0.4557, 0.5438]` ($p=0.810190$) | `0.009024` (MM `0.021640`) |
 | **B8b KVM Cross-CCX** | `control` (`ISOLATION_VERIFIED`) | — | `1.2107` | `0.4651` / `[0.4611, 0.5372]` ($p=0.975025$) | `0.011959` (MM `0.021640`) |
 
+![H1 Scope-Failure Control vs. Enforced Thread-Group Core Scheduling](docs/figures/h1_vs_isolated_timeline.svg)
+
+![Before vs. After Linux Core Scheduling Timing Distributions](docs/figures/distribution_before_after.svg)
+
 ### Forced-Idle Performance Overhead (`B9`)
 
 Ftrace-free `perf stat` sweep (`30` repeats per policy, `2` threads on `32` logical CPUs, `light_load_regime = true`, [`perf_summary.csv`](data/processed/b9_perf_4policy/perf_summary.csv)):
@@ -173,6 +208,12 @@ Ftrace-free `perf stat` sweep (`30` repeats per policy, `2` threads on `32` logi
 | `same_cookie` | `791.06` | `+0.06%` | `1.03` | `0.9981` |
 | `distinct_cookies` | `820.94` | `+3.83%` | `2.04` | `0.4867` |
 | `different_core` | `399.55` | `-49.46%` | `2.04` | `0.9977` |
+
+### Reference Literature & Mitigation Synthesis
+
+Reproducible evaluation of the SHA-256-verified reference datasets in [`data/raw/secondary/`](data/raw/secondary/README.md) ([`secondary_meta_summary.csv`](data/processed/secondary_meta_summary.csv) and [`div_smt_welch_t_results.json`](data/processed/div_smt_welch_t_results.json)) confirms single-trace `DIV-SMT` leakage (`max |t| = 22.71`, held-out balanced accuracy `63.94%` vs. 1,000-permutation null 95% CI `[48.78%, 51.14%]`) alongside published cross-VM SQUIP, residual IPI, and core-scheduling overhead bounds:
+
+![Reference Microarchitectural Threat & Mitigation Synthesis](docs/figures/secondary_dashboard.svg)
 
 ### Measurement & Provenance Notes
 
@@ -209,6 +250,9 @@ Linux Core Scheduling prevents simultaneous SMT execution of untrusted tasks in 
 
 - [`docs/TECHNICAL_THEORY_AND_EQUATIONS.md`](docs/TECHNICAL_THEORY_AND_EQUATIONS.md) — AMD Zen 3 `ALU1` mechanics, `objdump -d` disassembly proof, `PR_SCHED_CORE_SCOPE_THREAD_GROUP` internals, `x86-tsc` sweep-line equations, `dudect` Welch's $t$, ROC-AUC, and bias-corrected mutual information.
 - [`docs/DEBIAN_EXECUTION_RUNBOOK.md`](docs/DEBIAN_EXECUTION_RUNBOOK.md) — Ordered bare-metal Debian 13 provisioning, calibration, KVM isolation runs, and cross-run synthesis commands.
+- [`docs/diagrams/architecture.drawio`](docs/diagrams/architecture.drawio) — System and AMD Zen 3 hardware topology architecture.
+- [`docs/diagrams/activity_workflow.drawio`](docs/diagrams/activity_workflow.drawio) — Fail-closed experimental and auditing activity workflow.
+- [`docs/diagrams/use_case_and_sequence.drawio`](docs/diagrams/use_case_and_sequence.drawio) — UML use-case and end-to-end execution sequence diagrams.
 - [`env/HOST_INSTALL.md`](env/HOST_INSTALL.md) — Clean bare-metal Debian 13 (`trixie`) UEFI + 0 GB swap installation guide (`debootstrap` and `netinst.iso`).
 - [`env/README.md`](env/README.md) — Lab-as-Code provisioning rationale, CPU topology mapping, and host verification commands.
 - [`data/raw/secondary/README.md`](data/raw/secondary/README.md) — Provenance and SHA-256 verification details for included open-access reference datasets.

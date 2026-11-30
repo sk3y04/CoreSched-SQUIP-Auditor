@@ -112,7 +112,7 @@ lint: $(ALL_BINS)
 	else \
 		echo "shellcheck not installed; skipping shellcheck."; \
 	fi
-	$(PYTHON) -m py_compile env/labctl.py analysis/trace_overlap_verifier.py analysis/contention_analyzer.py analysis/experiment_runner.py tests/*.py
+	$(PYTHON) -m py_compile env/labctl.py analysis/trace_overlap_verifier.py analysis/contention_analyzer.py analysis/experiment_runner.py analysis/infographic_generator.py tests/*.py
 
 test: $(ALL_BINS)
 	$(PYTHON) -m unittest discover -s tests -v
