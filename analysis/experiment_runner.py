@@ -38,6 +38,18 @@ EXIT_INCONCLUSIVE = 2
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
 
+MANIFEST_JSON = "manifest.json"
+CALIBRATION_SUMMARY_JSON = "calibration_summary.json"
+OVERLAP_REPORT_JSON = "overlap_report.json"
+EVAL_JSON = "eval.json"
+
+CORESCHED_SCOPE_THREAD_GROUP = "thread-group"
+FLAG_VICTIM = "--victim"
+FLAG_OBSERVER = "--observer"
+FLAG_SCOPE = "--scope"
+FLAG_CLASS1_ITERS = "--class1-iters"
+TRACE_CMD_BIN = "trace-cmd"
+
 
 def load_lab_toml(config_path: pathlib.Path = REPO_ROOT / "env" / "lab.toml") -> dict:
     with config_path.open("rb") as fh:
@@ -129,7 +141,7 @@ def seal_run_dir(run_dir: pathlib.Path, metadata: Optional[dict] = None) -> dict
         if not p.is_file():
             continue
         rel = p.relative_to(run_dir).as_posix()
-        if rel == "manifest.json":
+        if rel == MANIFEST_JSON:
             continue
         if p.suffix == ".dat":
             excluded.append(rel)
@@ -144,7 +156,7 @@ def seal_run_dir(run_dir: pathlib.Path, metadata: Optional[dict] = None) -> dict
         "excluded_binaries": excluded,
         "files": files,
     }
-    (run_dir / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+    (run_dir / MANIFEST_JSON).write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
     return manifest
 
 
@@ -599,7 +611,7 @@ def _run_single_calibration(
 
     out_dir = REPO_ROOT / "data" / "processed" / run_id
     out_dir.mkdir(parents=True, exist_ok=True)
-    cal_json = out_dir / "calibration_summary.json"
+    cal_json = out_dir / CALIBRATION_SUMMARY_JSON
     cmd = [
         sys.executable,
         str(REPO_ROOT / "analysis" / "contention_analyzer.py"),
@@ -624,22 +636,17 @@ def _run_single_calibration(
     return rc
 
 
-def cmd_run_calibration(cfg: dict, args: argparse.Namespace) -> int:
+def _validate_repeat_args(args: argparse.Namespace) -> bool:
     if args.repeats < 1:
         print(f"ERROR: --repeats must be >= 1 (got {args.repeats}).", file=sys.stderr)
-        return EXIT_INCONCLUSIVE
+        return False
     if args.cooldown_sec < 0.0:
         print(f"ERROR: --cooldown-sec must be >= 0 (got {args.cooldown_sec}).", file=sys.stderr)
-        return EXIT_INCONCLUSIVE
-    if args.repeats == 1:
-        return _run_single_calibration(cfg, args, args.run_id, emit_plot=bool(args.plot))
+        return False
+    return True
 
-    if not _require_debian_gate():
-        return EXIT_INCONCLUSIVE
-    cpu_id = int(args.cpu if args.cpu is not None else cfg["cpu"]["victim_primary"])
-    if not _check_native_slice_cpus(cfg, {cpu_id}):
-        return EXIT_INCONCLUSIVE
 
+def _run_calibration_repeats(cfg: dict, args: argparse.Namespace) -> tuple[int, list[pathlib.Path]]:
     cal_jsons: list[pathlib.Path] = []
     for rep in range(1, args.repeats + 1):
         child_id = f"{args.run_id}_r{rep:02d}"
@@ -654,16 +661,33 @@ def cmd_run_calibration(cfg: dict, args: argparse.Namespace) -> int:
                 "repeats_total": args.repeats,
             },
         )
-        cal_json = REPO_ROOT / "data" / "processed" / child_id / "calibration_summary.json"
+        cal_json = REPO_ROOT / "data" / "processed" / child_id / CALIBRATION_SUMMARY_JSON
         if rc != EXIT_PASS or not cal_json.is_file():
-            return rc if rc != EXIT_PASS else EXIT_INCONCLUSIVE
+            return (rc if rc != EXIT_PASS else EXIT_INCONCLUSIVE), []
         cal_jsons.append(cal_json)
         if rep < args.repeats and args.cooldown_sec > 0.0:
             time.sleep(args.cooldown_sec)
+    return EXIT_PASS, cal_jsons
+
+
+def cmd_run_calibration(cfg: dict, args: argparse.Namespace) -> int:
+    if not _validate_repeat_args(args):
+        return EXIT_INCONCLUSIVE
+    if args.repeats == 1:
+        return _run_single_calibration(cfg, args, args.run_id, emit_plot=bool(args.plot))
+    if not _require_debian_gate():
+        return EXIT_INCONCLUSIVE
+    cpu_id = int(args.cpu if args.cpu is not None else cfg["cpu"]["victim_primary"])
+    if not _check_native_slice_cpus(cfg, {cpu_id}):
+        return EXIT_INCONCLUSIVE
+
+    rep_rc, cal_jsons = _run_calibration_repeats(cfg, args)
+    if rep_rc != EXIT_PASS:
+        return rep_rc
 
     out_dir = REPO_ROOT / "data" / "processed" / args.run_id
     out_dir.mkdir(parents=True, exist_ok=True)
-    cons_json = out_dir / "calibration_summary.json"
+    cons_json = out_dir / CALIBRATION_SUMMARY_JSON
     agg_cmd = [
         sys.executable,
         str(REPO_ROOT / "analysis" / "contention_analyzer.py"),
@@ -728,460 +752,526 @@ def format_experiment_summary(
     return "Summary: " + " | ".join(parts)
 
 
-def _run_single_experiment(
+def _chown_if_needed(path: pathlib.Path) -> None:
+    if os.geteuid() != 0 and path.exists():
+        subprocess.run(["sudo", "chown", f"{os.getuid()}:{os.getgid()}", str(path)], check=False)
+
+
+class _TraceSession:
+    """Manage host `trace-cmd` recording and report extraction for a single run."""
+
+    def __init__(self, enabled: bool, mask_hex: str, trace_dat: pathlib.Path, trace_txt: pathlib.Path) -> None:
+        self.enabled = enabled
+        self.mask_hex = mask_hex
+        self.trace_dat = trace_dat
+        self.trace_txt = trace_txt
+        self.started = False
+        self.stopped = False
+
+    def start(self) -> None:
+        if self.enabled and not self.started:
+            subprocess.run(
+                ["sudo", TRACE_CMD_BIN, "reset"],
+                check=False,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+            _run_checked(build_trace_start_cmd(self.mask_hex))
+            self.started = True
+
+    def stop(self) -> None:
+        if self.started and not self.stopped:
+            subprocess.run(["sudo", TRACE_CMD_BIN, "stop"], check=False)
+            self.stopped = True
+
+    def finalize(self) -> None:
+        if not self.started:
+            return
+        self.stop()
+        ex_res = subprocess.run(build_trace_extract_cmd(self.trace_dat), check=False, capture_output=True, text=True)
+        if ex_res.returncode != 0:
+            detail = (ex_res.stderr or ex_res.stdout or "").strip()
+            print(f"ERROR: trace-cmd extract failed (exit={ex_res.returncode}): {detail}", file=sys.stderr)
+        elif self.trace_dat.exists():
+            _chown_if_needed(self.trace_dat)
+            rep = subprocess.run(build_trace_report_cmd(self.trace_dat), capture_output=True, text=True, check=False)
+            if rep.returncode == 0 and rep.stdout.strip():
+                self.trace_txt.write_text(rep.stdout, encoding="utf-8")
+            else:
+                detail = (rep.stderr or rep.stdout or "").strip()
+                print(
+                    f"ERROR: trace-cmd report produced unusable output (exit={rep.returncode}): {detail}",
+                    file=sys.stderr,
+                )
+        subprocess.run(["sudo", TRACE_CMD_BIN, "reset"], check=False)
+
+
+def _validate_single_experiment_preconditions(
     cfg: dict,
     args: argparse.Namespace,
-    run_id: str,
-    emit_plot: bool,
-    extra_meta: Optional[dict] = None,
-) -> int:
+) -> Optional[tuple[int, int]]:
     if not _require_debian_gate():
-        return EXIT_INCONCLUSIVE
+        return None
     if args.regime == "native" and args.policy == "scope_thread":
         print(
             "ERROR: --policy scope_thread requires multi-threaded KVM/QEMU guests (native probe/victim are single-threaded).",
             file=sys.stderr,
         )
-        return EXIT_INCONCLUSIVE
-
+        return None
     cpu_cfg = cfg["cpu"]
     victim_cpu = int(cpu_cfg["victim_primary"])
     observer_cpu = int(cpu_cfg["observer_presets"][args.topology])
     if args.regime == "native" and not _check_native_slice_cpus(cfg, {victim_cpu, observer_cpu}):
-        return EXIT_INCONCLUSIVE
+        return None
+    return victim_cpu, observer_cpu
 
-    run_dir = REPO_ROOT / "data" / "raw" / "local_runs" / run_id
-    proc_dir = REPO_ROOT / "data" / "processed" / run_id
-    run_dir.mkdir(parents=True, exist_ok=True)
-    proc_dir.mkdir(parents=True, exist_ok=True)
 
-    obs_raw = run_dir / "observer_raw.csv"
-    lbl_csv = run_dir / "victim_labels.csv"
-    audit_json = run_dir / "cookie_audit.json"
+def _resolve_native_timer(o_bin: str, requested_timer: str) -> str:
+    if requested_timer != "auto":
+        return requested_timer
+    chk = subprocess.run([o_bin, "--check-rdpru"], capture_output=True, text=True, check=False)
+    return "rdpru" if chk.returncode == 0 else "rdtsc"
 
-    class1_iters = args.class1_iters if args.class1_iters is not None else 1_600_000
-    guard_frac = args.guard_frac if args.guard_frac is not None else (0.10 if args.regime == "kvm" else 0.05)
 
-    victim_pids_str = ""
-    observer_pids_str = ""
-    victim_tid_list: list[str] = []
-    observer_tid_list: list[str] = []
-    clock_sync_meta: dict[str, object] = {"sync_mode": "native_monotonic_raw"}
-    resolved_timer: str = args.timer
-    calibrated_class0_iters: Optional[int] = None
-    victim_wall_ms: Optional[float] = None
-    v_forceidle_before: Optional[float] = None
-    o_forceidle_before: Optional[float] = None
-    v_forceidle_after: Optional[float] = None
-    o_forceidle_after: Optional[float] = None
+def _apply_native_coresched_policy(
+    policy: str,
+    victim_pids_str: str,
+    observer_pids_str: str,
+    audit_json: pathlib.Path,
+) -> int:
+    if policy == "unisolated":
+        return 0
+    ctl_mode = "share" if policy == "same_cookie" else "isolate"
+    ctl_rc = subprocess.run(
+        [
+            "sudo",
+            str(REPO_ROOT / "bin" / "coresched_ctl"),
+            ctl_mode,
+            FLAG_VICTIM,
+            victim_pids_str,
+            FLAG_OBSERVER,
+            observer_pids_str,
+            FLAG_SCOPE,
+            CORESCHED_SCOPE_THREAD_GROUP,
+            "--out",
+            str(audit_json),
+        ],
+        check=False,
+    ).returncode
+    _chown_if_needed(audit_json)
+    return ctl_rc
 
-    trace_started = False
-    trace_stopped = False
-    trace_dat = run_dir / "trace.dat"
-    trace_txt = run_dir / "trace_report.txt"
-    mask_hex = f"{(1 << victim_cpu) | (1 << observer_cpu):x}"
 
-    if os.geteuid() != 0 and (args.policy != "unisolated" or args.with_trace):
-        subprocess.run(["sudo", "-v"], check=False)
-
-    def _chown_if_needed(path: pathlib.Path) -> None:
-        if os.geteuid() != 0 and path.exists():
-            subprocess.run(["sudo", "chown", f"{os.getuid()}:{os.getgid()}", str(path)], check=False)
-
-    def _start_trace_if_requested() -> None:
-        nonlocal trace_started
-        if args.with_trace and not trace_started:
-            subprocess.run(
-                ["sudo", "trace-cmd", "reset"],
-                check=False,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-            )
-            _run_checked(build_trace_start_cmd(mask_hex))
-            trace_started = True
-
-    def _stop_trace_if_running() -> None:
-        nonlocal trace_stopped
-        if trace_started and not trace_stopped:
-            subprocess.run(["sudo", "trace-cmd", "stop"], check=False)
-            trace_stopped = True
-
+def _run_native_timed_pair(
+    v_proc: subprocess.Popen,
+    o_proc: subprocess.Popen,
+    trace_session: _TraceSession,
+) -> tuple[int, float]:
+    resume_process(o_proc.pid)
+    time.sleep(0.05)
+    trace_session.start()
+    t_vic0 = time.monotonic()
     try:
-        if args.regime == "native":
-            v_bin = str(REPO_ROOT / "bin" / "victim_workload")
-            o_bin = str(REPO_ROOT / "bin" / "squip_probe")
-            if args.timer == "auto":
-                chk_nat = subprocess.run([o_bin, "--check-rdpru"], capture_output=True, text=True, check=False)
-                resolved_timer = "rdpru" if chk_nat.returncode == 0 else "rdtsc"
-            calibrated_class0_iters = _calibrate_victim_class0_iters([], v_bin, class1_iters, victim_cpu)
-            v_proc = spawn_paused(
-                [
-                    v_bin,
-                    "--trials",
-                    str(args.trials),
-                    "--class1-iters",
-                    str(class1_iters),
-                    "--class0-iters",
-                    str(calibrated_class0_iters),
-                    "--clock",
-                    "monotonic_raw",
-                    "--cpu",
-                    str(victim_cpu),
-                    "--out",
-                    str(lbl_csv),
-                ]
-            )
-            o_proc = spawn_paused(
-                [
-                    o_bin,
-                    "--mode",
-                    "observe",
-                    "--n",
-                    str(args.n_muls),
-                    "--timer",
-                    args.timer,
-                    "--clock",
-                    "monotonic_raw",
-                    "--samples",
-                    "0",
-                    "--cpu",
-                    str(observer_cpu),
-                    "--out",
-                    str(obs_raw),
-                ]
-            )
-            victim_pids_str = str(v_proc.pid)
-            observer_pids_str = str(o_proc.pid)
-            victim_tid_list = [victim_pids_str]
-            observer_tid_list = [observer_pids_str]
-            if args.policy != "unisolated":
-                ctl_mode = "share" if args.policy == "same_cookie" else "isolate"
-                ctl_rc = subprocess.run(
-                    [
-                        "sudo",
-                        str(REPO_ROOT / "bin" / "coresched_ctl"),
-                        ctl_mode,
-                        "--victim",
-                        victim_pids_str,
-                        "--observer",
-                        observer_pids_str,
-                        "--scope",
-                        "thread-group",
-                        "--out",
-                        str(audit_json),
-                    ],
-                    check=False,
-                ).returncode
-                _chown_if_needed(audit_json)
-                if ctl_rc != 0:
-                    v_proc.kill()
-                    o_proc.kill()
-                    v_proc.wait()
-                    o_proc.wait()
-                    return ctl_rc
-            v_forceidle_before = _read_core_forceidle_sum_ms(victim_tid_list)
-            o_forceidle_before = _read_core_forceidle_sum_ms(observer_tid_list)
-            resume_process(o_proc.pid)
-            time.sleep(0.05)
-            _start_trace_if_requested()
-            t_vic0 = time.monotonic()
-            try:
-                resume_process(v_proc.pid)
-                v_rc = v_proc.wait()
-            finally:
-                victim_wall_ms = round((time.monotonic() - t_vic0) * 1000.0, 3)
-                _stop_trace_if_running()
-            v_forceidle_after = _read_core_forceidle_sum_ms(victim_tid_list)
-            o_forceidle_after = _read_core_forceidle_sum_ms(observer_tid_list)
-            o_proc.send_signal(signal.SIGTERM)
-            o_rc = o_proc.wait(timeout=10)
-            if v_rc != 0 or o_rc != 0:
-                print(f"ERROR: Native processes exited v={v_rc}, o={o_rc}", file=sys.stderr)
-                return EXIT_INCONCLUSIVE
-        else:
-            vm_cfg = cfg["vm"]
-            v_pid = _read_pidfile(REPO_ROOT / vm_cfg["guests"]["victim_vm"]["pidfile"])
-            o_pid = _read_pidfile(REPO_ROOT / vm_cfg["guests"]["observer_vm"]["pidfile"])
-            if not _pid_alive(v_pid) or not _pid_alive(o_pid):
-                print(f"ERROR: Stale QEMU pidfile (victim={v_pid}, observer={o_pid} not alive).", file=sys.stderr)
-                return EXIT_INCONCLUSIVE
-
-            v_vcpus = _guest_vcpu_tids(v_pid)
-            o_vcpus = _guest_vcpu_tids(o_pid)
-            if len(v_vcpus) != args.smp or len(o_vcpus) != args.smp:
-                print(
-                    f"ERROR: Expected {args.smp} CPU <N>/KVM threads per guest; got victim={len(v_vcpus)}, observer={len(o_vcpus)}.",
-                    file=sys.stderr,
-                )
-                return EXIT_INCONCLUSIVE
-            victim_tid_list = v_vcpus
-            observer_tid_list = o_vcpus
-            victim_pids_str = ",".join(v_vcpus)
-            observer_pids_str = ",".join(o_vcpus)
-
-            if args.policy != "unisolated":
-                scope_flag = "thread" if args.policy == "scope_thread" else "thread-group"
-                ctl_mode = "share" if args.policy == "same_cookie" else "isolate"
-                ctl_rc = subprocess.run(
-                    [
-                        "sudo",
-                        str(REPO_ROOT / "bin" / "coresched_ctl"),
-                        ctl_mode,
-                        "--victim",
-                        str(v_pid),
-                        "--observer",
-                        str(o_pid),
-                        "--scope",
-                        scope_flag,
-                        "--require-vcpu",
-                        "--out",
-                        str(audit_json),
-                    ],
-                    check=False,
-                ).returncode
-                _chown_if_needed(audit_json)
-                if args.policy == "scope_thread":
-                    if ctl_rc != EXIT_VIOLATION:
-                        print(
-                            f"ERROR: Expected H1 isolation violation (exit 1) under --scope thread, got exit {ctl_rc}.",
-                            file=sys.stderr,
-                        )
-                        return EXIT_INCONCLUSIVE
-                elif ctl_rc != 0:
-                    return ctl_rc
-
-            try:
-                clock_sync_meta = sync_guest_clocks(
-                    cfg, allow_ssh_fallback=bool(args.allow_ssh_clock_fallback)
-                )
-            except RuntimeError as exc:
-                print(f"ERROR: {exc}", file=sys.stderr)
-                return EXIT_INCONCLUSIVE
-
-            ssh_user = vm_cfg["ssh_user"]
-            ssh_key = vm_cfg["ssh_key_path"]
-            v_port = int(vm_cfg["guests"]["victim_vm"]["ssh_port"])
-            o_port = int(vm_cfg["guests"]["observer_vm"]["ssh_port"])
-            v_ssh = build_ssh_base_cmd(ssh_key, ssh_user, v_port)
-            o_ssh = build_ssh_base_cmd(ssh_key, ssh_user, o_port)
-
-            if args.timer == "auto":
-                chk_kvm = subprocess.run(
-                    [*o_ssh, "/root/squip_bench/squip_probe --check-rdpru"],
-                    capture_output=True,
-                    text=True,
-                    check=False,
-                )
-                resolved_timer = "rdpru" if chk_kvm.returncode == 0 else "rdtsc"
-
-            calibrated_class0_iters = _calibrate_victim_class0_iters(
-                v_ssh, "/root/squip_bench/victim_workload", class1_iters, 0
-            )
-
-            _run_checked(
-                [
-                    *o_ssh,
-                    "if [ -f /root/squip_bench/obs.pid ]; then "
-                    "kill -TERM $(cat /root/squip_bench/obs.pid) 2>/dev/null || true; "
-                    "fi; rm -f /root/squip_bench/obs.pid /root/squip_bench/observer_raw.csv",
-                ]
-            )
-            o_remote_cmd = (
-                "sh -c 'echo $$ > /root/squip_bench/obs.pid; "
-                f"exec /root/squip_bench/squip_probe --mode observe --n {args.n_muls} "
-                f"--timer {args.timer} --clock realtime --samples 0 --cpu 0 "
-                "--out /root/squip_bench/observer_raw.csv'"
-            )
-            o_proc = subprocess.Popen([*o_ssh, o_remote_cmd])
-            obs_started = False
-            for _ in range(100):
-                if o_proc.poll() is not None:
-                    break
-                chk_pid = subprocess.run(
-                    [*o_ssh, "test -s /root/squip_bench/obs.pid"],
-                    capture_output=True,
-                    check=False,
-                )
-                if chk_pid.returncode == 0:
-                    obs_started = True
-                    break
-                time.sleep(0.1)
-            if not obs_started:
-                if o_proc.poll() is None:
-                    o_proc.kill()
-                    o_proc.wait()
-                print(
-                    "ERROR: Observer squip_probe failed to write /root/squip_bench/obs.pid within 10s.",
-                    file=sys.stderr,
-                )
-                return EXIT_INCONCLUSIVE
-
-            v_proc: Optional[subprocess.Popen] = None
-            v_rc = -1
-            try:
-                v_forceidle_before = _read_core_forceidle_sum_ms(victim_tid_list)
-                o_forceidle_before = _read_core_forceidle_sum_ms(observer_tid_list)
-                _start_trace_if_requested()
-                t_vic0 = time.monotonic()
-                try:
-                    v_proc = subprocess.Popen(
-                        [
-                            *v_ssh,
-                            f"/root/squip_bench/victim_workload --trials {args.trials} "
-                            f"--class1-iters {class1_iters} --class0-iters {calibrated_class0_iters} "
-                            "--clock realtime --cpu 0 --out /root/squip_bench/victim_labels.csv",
-                        ]
-                    )
-                    v_rc = v_proc.wait()
-                finally:
-                    victim_wall_ms = round((time.monotonic() - t_vic0) * 1000.0, 3)
-                    _stop_trace_if_running()
-                v_forceidle_after = _read_core_forceidle_sum_ms(victim_tid_list)
-                o_forceidle_after = _read_core_forceidle_sum_ms(observer_tid_list)
-            finally:
-                stop_cmd = [
-                    *o_ssh,
-                    "if [ -f /root/squip_bench/obs.pid ]; then kill -TERM $(cat /root/squip_bench/obs.pid) 2>/dev/null || true; rm -f /root/squip_bench/obs.pid; fi",
-                ]
-                stop_res = subprocess.run(stop_cmd, check=False)
-                if stop_res.returncode != 0:
-                    time.sleep(0.5)
-                    subprocess.run(stop_cmd, check=False)
-                try:
-                    o_rc = o_proc.wait(timeout=15)
-                except subprocess.TimeoutExpired:
-                    o_proc.kill()
-                    o_rc = o_proc.wait()
-
-            if v_rc != 0 or o_rc != 0:
-                print(f"ERROR: Guest workload/probe exited v={v_rc}, o={o_rc}", file=sys.stderr)
-                return EXIT_INCONCLUSIVE
-
-            _run_checked(
-                build_scp_download_cmd(ssh_key, ssh_user, v_port, "/root/squip_bench/victim_labels.csv", lbl_csv)
-            )
-            _run_checked(
-                build_scp_download_cmd(ssh_key, ssh_user, o_port, "/root/squip_bench/observer_raw.csv", obs_raw)
-            )
+        resume_process(v_proc.pid)
+        v_rc = v_proc.wait()
     finally:
-        if trace_started:
-            _stop_trace_if_running()
-            ex_res = subprocess.run(build_trace_extract_cmd(trace_dat), check=False, capture_output=True, text=True)
-            if ex_res.returncode != 0:
-                detail = (ex_res.stderr or ex_res.stdout or "").strip()
-                print(
-                    f"ERROR: trace-cmd extract failed (exit={ex_res.returncode}): {detail}",
-                    file=sys.stderr,
-                )
-            elif trace_dat.exists():
-                _chown_if_needed(trace_dat)
-                rep = subprocess.run(build_trace_report_cmd(trace_dat), capture_output=True, text=True, check=False)
-                if rep.returncode == 0 and rep.stdout.strip():
-                    trace_txt.write_text(rep.stdout, encoding="utf-8")
-                else:
-                    detail = (rep.stderr or rep.stdout or "").strip()
-                    print(
-                        f"ERROR: trace-cmd report produced unusable output (exit={rep.returncode}): {detail}",
-                        file=sys.stderr,
-                    )
-            subprocess.run(["sudo", "trace-cmd", "reset"], check=False)
+        victim_wall_ms = round((time.monotonic() - t_vic0) * 1000.0, 3)
+        trace_session.stop()
+    return v_rc, victim_wall_ms
 
-    obs_analysis_path = obs_raw
-    if args.compress_raw and obs_raw.is_file():
-        obs_xz = obs_raw.with_suffix(".csv.xz")
-        with obs_raw.open("rb") as src_fh, lzma.open(obs_xz, "wb") as dst_fh:
-            shutil.copyfileobj(src_fh, dst_fh)
-        obs_raw.unlink()
-        obs_analysis_path = obs_xz
 
-    v_fi_delta = (
-        round(v_forceidle_after - v_forceidle_before, 6)
-        if (v_forceidle_before is not None and v_forceidle_after is not None)
-        else None
+def _execute_native_experiment(
+    args: argparse.Namespace,
+    victim_cpu: int,
+    observer_cpu: int,
+    class1_iters: int,
+    lbl_csv: pathlib.Path,
+    obs_raw: pathlib.Path,
+    audit_json: pathlib.Path,
+    trace_session: _TraceSession,
+) -> tuple[int, dict[str, object]]:
+    v_bin = str(REPO_ROOT / "bin" / "victim_workload")
+    o_bin = str(REPO_ROOT / "bin" / "squip_probe")
+    resolved_timer = _resolve_native_timer(o_bin, args.timer)
+    calibrated_class0_iters = _calibrate_victim_class0_iters([], v_bin, class1_iters, victim_cpu)
+    v_proc = spawn_paused(
+        [
+            v_bin,
+            "--trials",
+            str(args.trials),
+            FLAG_CLASS1_ITERS,
+            str(class1_iters),
+            "--class0-iters",
+            str(calibrated_class0_iters),
+            "--clock",
+            "monotonic_raw",
+            "--cpu",
+            str(victim_cpu),
+            "--out",
+            str(lbl_csv),
+        ]
     )
-    o_fi_delta = (
-        round(o_forceidle_after - o_forceidle_before, 6)
-        if (o_forceidle_before is not None and o_forceidle_after is not None)
-        else None
+    o_proc = spawn_paused(
+        [
+            o_bin,
+            "--mode",
+            "observe",
+            "--n",
+            str(args.n_muls),
+            "--timer",
+            args.timer,
+            "--clock",
+            "monotonic_raw",
+            "--samples",
+            "0",
+            "--cpu",
+            str(observer_cpu),
+            "--out",
+            str(obs_raw),
+        ]
     )
+    victim_pids_str = str(v_proc.pid)
+    observer_pids_str = str(o_proc.pid)
+    victim_tid_list = [victim_pids_str]
+    observer_tid_list = [observer_pids_str]
+    ctl_rc = _apply_native_coresched_policy(args.policy, victim_pids_str, observer_pids_str, audit_json)
+    if ctl_rc != 0:
+        v_proc.kill()
+        o_proc.kill()
+        v_proc.wait()
+        o_proc.wait()
+        return ctl_rc, {}
 
-    manifest_meta = {
-        "regime": args.regime,
-        "topology": args.topology,
-        "smp": args.smp,
-        "policy": args.policy,
-        "n_muls": args.n_muls,
-        "timer": args.timer,
+    v_forceidle_before = _read_core_forceidle_sum_ms(victim_tid_list)
+    o_forceidle_before = _read_core_forceidle_sum_ms(observer_tid_list)
+    v_rc, victim_wall_ms = _run_native_timed_pair(v_proc, o_proc, trace_session)
+    v_forceidle_after = _read_core_forceidle_sum_ms(victim_tid_list)
+    o_forceidle_after = _read_core_forceidle_sum_ms(observer_tid_list)
+    o_proc.send_signal(signal.SIGTERM)
+    o_rc = o_proc.wait(timeout=10)
+    if v_rc != 0 or o_rc != 0:
+        print(f"ERROR: Native processes exited v={v_rc}, o={o_rc}", file=sys.stderr)
+        return EXIT_INCONCLUSIVE, {}
+    return EXIT_PASS, {
+        "victim_pids_str": victim_pids_str,
+        "observer_pids_str": observer_pids_str,
+        "clock_sync_meta": {"sync_mode": "native_monotonic_raw"},
         "resolved_timer": resolved_timer,
-        "trials": args.trials,
-        "class1_iters": class1_iters,
         "calibrated_class0_iters": calibrated_class0_iters,
         "victim_wall_ms": victim_wall_ms,
-        "guard_frac": guard_frac,
-        "window_agg": args.window_agg,
-        "compressed_raw": bool(args.compress_raw),
-        "victim_cpu": victim_cpu,
-        "observer_cpu": observer_cpu,
-        "with_trace": bool(args.with_trace),
-        "victim_core_forceidle_delta_ms": v_fi_delta,
-        "observer_core_forceidle_delta_ms": o_fi_delta,
-        "clock_sync": clock_sync_meta,
+        "v_forceidle_before": v_forceidle_before,
+        "o_forceidle_before": o_forceidle_before,
+        "v_forceidle_after": v_forceidle_after,
+        "o_forceidle_after": o_forceidle_after,
     }
-    if extra_meta:
-        manifest_meta.update(extra_meta)
-    seal_run_dir(run_dir, manifest_meta)
 
-    overlap_data: Optional[dict] = None
-    overlap_json_path = proc_dir / "overlap_report.json"
-    if args.with_trace:
-        if not trace_txt.is_file() or not victim_pids_str or not observer_pids_str:
-            print("ERROR: --with-trace requested but trace_report.txt or TIDs missing.", file=sys.stderr)
-            return EXIT_INCONCLUSIVE
-        tr_cmd = [
-            sys.executable,
-            str(REPO_ROOT / "analysis" / "trace_overlap_verifier.py"),
-            "--trace",
-            str(trace_txt),
-            "--victim-cpu",
-            str(victim_cpu),
-            "--observer-cpu",
-            str(observer_cpu),
-            "--victim-pids",
-            victim_pids_str,
-            "--observer-pids",
-            observer_pids_str,
-            "--env-audit",
-            str(REPO_ROOT / cfg["paths"]["environment_audit"]),
-            "--intervals-csv",
-            str(proc_dir / "sched_intervals.csv"),
-            "--report-json",
-            str(overlap_json_path),
-        ]
-        if emit_plot:
-            tr_cmd.extend(["--plot", str(REPO_ROOT / "figures" / "forced_idle_overlap.pdf")])
-        tr_rc = subprocess.run(tr_cmd, check=False).returncode
-        if overlap_json_path.is_file():
-            overlap_data = json.loads(overlap_json_path.read_text(encoding="utf-8"))
-        if args.policy == "distinct_cookies" and tr_rc != EXIT_PASS:
-            print(format_experiment_summary(run_id, None, overlap_data, manifest_meta, tr_rc))
-            return tr_rc
-        if args.policy == "scope_thread" and tr_rc != EXIT_VIOLATION:
+
+def _resolve_kvm_guest_vcpus(
+    cfg: dict,
+    smp: int,
+) -> Optional[tuple[int, int, list[str], list[str]]]:
+    vm_cfg = cfg["vm"]
+    v_pid = _read_pidfile(REPO_ROOT / vm_cfg["guests"]["victim_vm"]["pidfile"])
+    o_pid = _read_pidfile(REPO_ROOT / vm_cfg["guests"]["observer_vm"]["pidfile"])
+    if not _pid_alive(v_pid) or not _pid_alive(o_pid):
+        print(f"ERROR: Stale QEMU pidfile (victim={v_pid}, observer={o_pid} not alive).", file=sys.stderr)
+        return None
+
+    v_vcpus = _guest_vcpu_tids(v_pid)
+    o_vcpus = _guest_vcpu_tids(o_pid)
+    if len(v_vcpus) != smp or len(o_vcpus) != smp:
+        print(
+            f"ERROR: Expected {smp} CPU <N>/KVM threads per guest; got victim={len(v_vcpus)}, observer={len(o_vcpus)}.",
+            file=sys.stderr,
+        )
+        return None
+    return v_pid, o_pid, v_vcpus, o_vcpus
+
+
+def _apply_kvm_coresched_policy(
+    policy: str,
+    v_pid: int,
+    o_pid: int,
+    audit_json: pathlib.Path,
+) -> int:
+    if policy == "unisolated":
+        return 0
+    scope_flag = "thread" if policy == "scope_thread" else CORESCHED_SCOPE_THREAD_GROUP
+    ctl_mode = "share" if policy == "same_cookie" else "isolate"
+    ctl_rc = subprocess.run(
+        [
+            "sudo",
+            str(REPO_ROOT / "bin" / "coresched_ctl"),
+            ctl_mode,
+            FLAG_VICTIM,
+            str(v_pid),
+            FLAG_OBSERVER,
+            str(o_pid),
+            FLAG_SCOPE,
+            scope_flag,
+            "--require-vcpu",
+            "--out",
+            str(audit_json),
+        ],
+        check=False,
+    ).returncode
+    _chown_if_needed(audit_json)
+    if policy == "scope_thread":
+        if ctl_rc != EXIT_VIOLATION:
             print(
-                f"ERROR: Expected trace overlap violation (exit 1) under --scope thread, got exit {tr_rc}.",
+                f"ERROR: Expected H1 isolation violation (exit 1) under --scope thread, got exit {ctl_rc}.",
                 file=sys.stderr,
             )
             return EXIT_INCONCLUSIVE
-        if tr_rc == EXIT_INCONCLUSIVE:
-            return EXIT_INCONCLUSIVE
+        return 0
+    return ctl_rc
 
-    analyzer_mode = (
-        "unisolated"
-        if args.policy in {"unisolated", "same_cookie", "scope_thread"}
-        else "isolated"
+
+def _resolve_kvm_timer(o_ssh: list[str], requested_timer: str) -> str:
+    if requested_timer != "auto":
+        return requested_timer
+    chk_kvm = subprocess.run(
+        [*o_ssh, "/root/squip_bench/squip_probe --check-rdpru"],
+        capture_output=True,
+        text=True,
+        check=False,
     )
+    return "rdpru" if chk_kvm.returncode == 0 else "rdtsc"
+
+
+def _start_kvm_observer(o_ssh: list[str], n_muls: int, timer: str) -> Optional[subprocess.Popen]:
+    _run_checked(
+        [
+            *o_ssh,
+            "if [ -f /root/squip_bench/obs.pid ]; then "
+            "kill -TERM $(cat /root/squip_bench/obs.pid) 2>/dev/null || true; "
+            "fi; rm -f /root/squip_bench/obs.pid /root/squip_bench/observer_raw.csv",
+        ]
+    )
+    o_remote_cmd = (
+        "sh -c 'echo $$ > /root/squip_bench/obs.pid; "
+        f"exec /root/squip_bench/squip_probe --mode observe --n {n_muls} "
+        f"--timer {timer} --clock realtime --samples 0 --cpu 0 "
+        "--out /root/squip_bench/observer_raw.csv'"
+    )
+    o_proc = subprocess.Popen([*o_ssh, o_remote_cmd])
+    for _ in range(100):
+        if o_proc.poll() is not None:
+            break
+        chk_pid = subprocess.run([*o_ssh, "test -s /root/squip_bench/obs.pid"], capture_output=True, check=False)
+        if chk_pid.returncode == 0:
+            return o_proc
+        time.sleep(0.1)
+    if o_proc.poll() is None:
+        o_proc.kill()
+        o_proc.wait()
+    print("ERROR: Observer squip_probe failed to write /root/squip_bench/obs.pid within 10s.", file=sys.stderr)
+    return None
+
+
+def _stop_kvm_observer(o_ssh: list[str], o_proc: subprocess.Popen) -> int:
+    stop_cmd = [
+        *o_ssh,
+        "if [ -f /root/squip_bench/obs.pid ]; then kill -TERM $(cat /root/squip_bench/obs.pid) 2>/dev/null || true; rm -f /root/squip_bench/obs.pid; fi",
+    ]
+    stop_res = subprocess.run(stop_cmd, check=False)
+    if stop_res.returncode != 0:
+        time.sleep(0.5)
+        subprocess.run(stop_cmd, check=False)
+    try:
+        return o_proc.wait(timeout=15)
+    except subprocess.TimeoutExpired:
+        o_proc.kill()
+        return o_proc.wait()
+
+
+def _run_kvm_timed_pair(
+    v_ssh: list[str],
+    o_ssh: list[str],
+    o_proc: subprocess.Popen,
+    trials: int,
+    class1_iters: int,
+    calibrated_class0_iters: int,
+    trace_session: _TraceSession,
+) -> tuple[int, int, float]:
+    victim_wall_ms = 0.0
+    v_rc = -1
+    try:
+        trace_session.start()
+        t_vic0 = time.monotonic()
+        try:
+            v_proc = subprocess.Popen(
+                [
+                    *v_ssh,
+                    f"/root/squip_bench/victim_workload --trials {trials} "
+                    f"--class1-iters {class1_iters} --class0-iters {calibrated_class0_iters} "
+                    "--clock realtime --cpu 0 --out /root/squip_bench/victim_labels.csv",
+                ]
+            )
+            v_rc = v_proc.wait()
+        finally:
+            victim_wall_ms = round((time.monotonic() - t_vic0) * 1000.0, 3)
+            trace_session.stop()
+    finally:
+        o_rc = _stop_kvm_observer(o_ssh, o_proc)
+    return v_rc, o_rc, victim_wall_ms
+
+
+def _execute_kvm_experiment(
+    cfg: dict,
+    args: argparse.Namespace,
+    class1_iters: int,
+    lbl_csv: pathlib.Path,
+    obs_raw: pathlib.Path,
+    audit_json: pathlib.Path,
+    trace_session: _TraceSession,
+) -> tuple[int, dict[str, object]]:
+    resolved_guests = _resolve_kvm_guest_vcpus(cfg, args.smp)
+    if resolved_guests is None:
+        return EXIT_INCONCLUSIVE, {}
+    v_pid, o_pid, v_vcpus, o_vcpus = resolved_guests
+
+    ctl_rc = _apply_kvm_coresched_policy(args.policy, v_pid, o_pid, audit_json)
+    if ctl_rc != 0:
+        return ctl_rc, {}
+
+    try:
+        clock_sync_meta = sync_guest_clocks(cfg, allow_ssh_fallback=bool(args.allow_ssh_clock_fallback))
+    except RuntimeError as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return EXIT_INCONCLUSIVE, {}
+
+    vm_cfg = cfg["vm"]
+    ssh_user = vm_cfg["ssh_user"]
+    ssh_key = vm_cfg["ssh_key_path"]
+    v_port = int(vm_cfg["guests"]["victim_vm"]["ssh_port"])
+    o_port = int(vm_cfg["guests"]["observer_vm"]["ssh_port"])
+    v_ssh = build_ssh_base_cmd(ssh_key, ssh_user, v_port)
+    o_ssh = build_ssh_base_cmd(ssh_key, ssh_user, o_port)
+
+    resolved_timer = _resolve_kvm_timer(o_ssh, args.timer)
+    calibrated_class0_iters = _calibrate_victim_class0_iters(v_ssh, "/root/squip_bench/victim_workload", class1_iters, 0)
+    o_proc = _start_kvm_observer(o_ssh, args.n_muls, args.timer)
+    if o_proc is None:
+        return EXIT_INCONCLUSIVE, {}
+
+    v_forceidle_before = _read_core_forceidle_sum_ms(v_vcpus)
+    o_forceidle_before = _read_core_forceidle_sum_ms(o_vcpus)
+    v_rc, o_rc, victim_wall_ms = _run_kvm_timed_pair(
+        v_ssh, o_ssh, o_proc, args.trials, class1_iters, calibrated_class0_iters, trace_session
+    )
+    v_forceidle_after = _read_core_forceidle_sum_ms(v_vcpus)
+    o_forceidle_after = _read_core_forceidle_sum_ms(o_vcpus)
+    if v_rc != 0 or o_rc != 0:
+        print(f"ERROR: Guest workload/probe exited v={v_rc}, o={o_rc}", file=sys.stderr)
+        return EXIT_INCONCLUSIVE, {}
+
+    _run_checked(build_scp_download_cmd(ssh_key, ssh_user, v_port, "/root/squip_bench/victim_labels.csv", lbl_csv))
+    _run_checked(build_scp_download_cmd(ssh_key, ssh_user, o_port, "/root/squip_bench/observer_raw.csv", obs_raw))
+    return EXIT_PASS, {
+        "victim_pids_str": ",".join(v_vcpus),
+        "observer_pids_str": ",".join(o_vcpus),
+        "clock_sync_meta": clock_sync_meta,
+        "resolved_timer": resolved_timer,
+        "calibrated_class0_iters": calibrated_class0_iters,
+        "victim_wall_ms": victim_wall_ms,
+        "v_forceidle_before": v_forceidle_before,
+        "o_forceidle_before": o_forceidle_before,
+        "v_forceidle_after": v_forceidle_after,
+        "o_forceidle_after": o_forceidle_after,
+    }
+
+
+def _compress_observer_raw_if_requested(obs_raw: pathlib.Path, compress: bool) -> pathlib.Path:
+    if not compress or not obs_raw.is_file():
+        return obs_raw
+    obs_xz = obs_raw.with_suffix(".csv.xz")
+    with obs_raw.open("rb") as src_fh, lzma.open(obs_xz, "wb") as dst_fh:
+        shutil.copyfileobj(src_fh, dst_fh)
+    obs_raw.unlink()
+    return obs_xz
+
+
+def _forceidle_delta(before: Optional[float], after: Optional[float]) -> Optional[float]:
+    if before is None or after is None:
+        return None
+    return round(after - before, 6)
+
+
+def _run_trace_overlap_stage(
+    cfg: dict,
+    args: argparse.Namespace,
+    run_id: str,
+    proc_dir: pathlib.Path,
+    trace_txt: pathlib.Path,
+    victim_cpu: int,
+    observer_cpu: int,
+    victim_pids_str: str,
+    observer_pids_str: str,
+    emit_plot: bool,
+    manifest_meta: dict,
+) -> tuple[int, Optional[dict]]:
+    if not args.with_trace:
+        return EXIT_PASS, None
+    if not trace_txt.is_file() or not victim_pids_str or not observer_pids_str:
+        print("ERROR: --with-trace requested but trace_report.txt or TIDs missing.", file=sys.stderr)
+        return EXIT_INCONCLUSIVE, None
+
+    overlap_json_path = proc_dir / OVERLAP_REPORT_JSON
+    tr_cmd = [
+        sys.executable,
+        str(REPO_ROOT / "analysis" / "trace_overlap_verifier.py"),
+        "--trace",
+        str(trace_txt),
+        "--victim-cpu",
+        str(victim_cpu),
+        "--observer-cpu",
+        str(observer_cpu),
+        "--victim-pids",
+        victim_pids_str,
+        "--observer-pids",
+        observer_pids_str,
+        "--env-audit",
+        str(REPO_ROOT / cfg["paths"]["environment_audit"]),
+        "--intervals-csv",
+        str(proc_dir / "sched_intervals.csv"),
+        "--report-json",
+        str(overlap_json_path),
+    ]
+    if emit_plot:
+        tr_cmd.extend(["--plot", str(REPO_ROOT / "figures" / "forced_idle_overlap.pdf")])
+    tr_rc = subprocess.run(tr_cmd, check=False).returncode
+    overlap_data = json.loads(overlap_json_path.read_text(encoding="utf-8")) if overlap_json_path.is_file() else None
+    if args.policy == "distinct_cookies" and tr_rc != EXIT_PASS:
+        print(format_experiment_summary(run_id, None, overlap_data, manifest_meta, tr_rc))
+        return tr_rc, overlap_data
+    if args.policy == "scope_thread" and tr_rc != EXIT_VIOLATION:
+        print(
+            f"ERROR: Expected trace overlap violation (exit 1) under --scope thread, got exit {tr_rc}.",
+            file=sys.stderr,
+        )
+        return EXIT_INCONCLUSIVE, overlap_data
+    if tr_rc == EXIT_INCONCLUSIVE:
+        return EXIT_INCONCLUSIVE, overlap_data
+    return EXIT_PASS, overlap_data
+
+
+def _run_statistical_eval_stage(
+    args: argparse.Namespace,
+    run_id: str,
+    proc_dir: pathlib.Path,
+    obs_analysis_path: pathlib.Path,
+    lbl_csv: pathlib.Path,
+    guard_frac: float,
+    emit_plot: bool,
+    overlap_data: Optional[dict],
+    manifest_meta: dict,
+) -> int:
+    uniso_policies = {"unisolated", "same_cookie", "scope_thread"}
+    analyzer_mode = "unisolated" if args.policy in uniso_policies else "isolated"
     if args.topology != "smt":
         analyzer_mode = "control"
-    eval_json_path = proc_dir / "eval.json"
+    eval_json_path = proc_dir / EVAL_JSON
     an_cmd = [
         sys.executable,
         str(REPO_ROOT / "analysis" / "contention_analyzer.py"),
@@ -1211,7 +1301,7 @@ def _run_single_experiment(
     if eval_data and eval_data.get("verdict") == "INCONCLUSIVE_VICTIM_TIMING_LEAK":
         cause_note = (
             "In unisolated SMT runs this can occur from symmetric ALU1 contention slowing Victim Class 1."
-            if args.policy in {"unisolated", "same_cookie", "scope_thread"}
+            if args.policy in uniso_policies
             else "Check host thermal/IRQ stability or victim Class 0/1 calibration."
         )
         print(
@@ -1226,94 +1316,225 @@ def _run_single_experiment(
     return an_rc
 
 
-def cmd_run_experiment(cfg: dict, args: argparse.Namespace) -> int:
-    if args.repeats < 1:
-        print(f"ERROR: --repeats must be >= 1 (got {args.repeats}).", file=sys.stderr)
+def _run_single_experiment(
+    cfg: dict,
+    args: argparse.Namespace,
+    run_id: str,
+    emit_plot: bool,
+    extra_meta: Optional[dict] = None,
+) -> int:
+    cpus = _validate_single_experiment_preconditions(cfg, args)
+    if cpus is None:
         return EXIT_INCONCLUSIVE
-    if args.cooldown_sec < 0.0:
-        print(f"ERROR: --cooldown-sec must be >= 0 (got {args.cooldown_sec}).", file=sys.stderr)
-        return EXIT_INCONCLUSIVE
-    if args.repeats == 1:
-        return _run_single_experiment(cfg, args, args.run_id, emit_plot=bool(args.plot))
+    victim_cpu, observer_cpu = cpus
 
-    if not _require_debian_gate():
-        return EXIT_INCONCLUSIVE
-    if args.regime == "native" and args.policy == "scope_thread":
-        print(
-            "ERROR: --policy scope_thread requires multi-threaded KVM/QEMU guests (native probe/victim are single-threaded).",
-            file=sys.stderr,
-        )
-        return EXIT_INCONCLUSIVE
-    cpu_cfg = cfg["cpu"]
-    victim_cpu = int(cpu_cfg["victim_primary"])
-    observer_cpu = int(cpu_cfg["observer_presets"][args.topology])
-    if args.regime == "native" and not _check_native_slice_cpus(cfg, {victim_cpu, observer_cpu}):
-        return EXIT_INCONCLUSIVE
+    run_dir = REPO_ROOT / "data" / "raw" / "local_runs" / run_id
+    proc_dir = REPO_ROOT / "data" / "processed" / run_id
+    run_dir.mkdir(parents=True, exist_ok=True)
+    proc_dir.mkdir(parents=True, exist_ok=True)
 
+    obs_raw = run_dir / "observer_raw.csv"
+    lbl_csv = run_dir / "victim_labels.csv"
+    audit_json = run_dir / "cookie_audit.json"
+    class1_iters = args.class1_iters if args.class1_iters is not None else 1_600_000
+    default_guard = 0.10 if args.regime == "kvm" else 0.05
+    guard_frac = args.guard_frac if args.guard_frac is not None else default_guard
+
+    trace_txt = run_dir / "trace_report.txt"
+    trace_session = _TraceSession(
+        enabled=bool(args.with_trace),
+        mask_hex=f"{(1 << victim_cpu) | (1 << observer_cpu):x}",
+        trace_dat=run_dir / "trace.dat",
+        trace_txt=trace_txt,
+    )
+    if os.geteuid() != 0 and (args.policy != "unisolated" or args.with_trace):
+        subprocess.run(["sudo", "-v"], check=False)
+
+    try:
+        if args.regime == "native":
+            exec_rc, exec_info = _execute_native_experiment(
+                args, victim_cpu, observer_cpu, class1_iters, lbl_csv, obs_raw, audit_json, trace_session
+            )
+        else:
+            exec_rc, exec_info = _execute_kvm_experiment(
+                cfg, args, class1_iters, lbl_csv, obs_raw, audit_json, trace_session
+            )
+    finally:
+        trace_session.finalize()
+
+    if exec_rc != EXIT_PASS:
+        return exec_rc
+
+    obs_analysis_path = _compress_observer_raw_if_requested(obs_raw, bool(args.compress_raw))
+    manifest_meta = {
+        "regime": args.regime,
+        "topology": args.topology,
+        "smp": args.smp,
+        "policy": args.policy,
+        "n_muls": args.n_muls,
+        "timer": args.timer,
+        "resolved_timer": exec_info["resolved_timer"],
+        "trials": args.trials,
+        "class1_iters": class1_iters,
+        "calibrated_class0_iters": exec_info["calibrated_class0_iters"],
+        "victim_wall_ms": exec_info["victim_wall_ms"],
+        "guard_frac": guard_frac,
+        "window_agg": args.window_agg,
+        "compressed_raw": bool(args.compress_raw),
+        "victim_cpu": victim_cpu,
+        "observer_cpu": observer_cpu,
+        "with_trace": bool(args.with_trace),
+        "victim_core_forceidle_delta_ms": _forceidle_delta(
+            exec_info["v_forceidle_before"], exec_info["v_forceidle_after"]
+        ),
+        "observer_core_forceidle_delta_ms": _forceidle_delta(
+            exec_info["o_forceidle_before"], exec_info["o_forceidle_after"]
+        ),
+        "clock_sync": exec_info["clock_sync_meta"],
+    }
+    if extra_meta:
+        manifest_meta.update(extra_meta)
+    seal_run_dir(run_dir, manifest_meta)
+
+    tr_rc, overlap_data = _run_trace_overlap_stage(
+        cfg,
+        args,
+        run_id,
+        proc_dir,
+        trace_txt,
+        victim_cpu,
+        observer_cpu,
+        str(exec_info["victim_pids_str"]),
+        str(exec_info["observer_pids_str"]),
+        emit_plot,
+        manifest_meta,
+    )
+    if tr_rc != EXIT_PASS:
+        return tr_rc
+
+    return _run_statistical_eval_stage(
+        args,
+        run_id,
+        proc_dir,
+        obs_analysis_path,
+        lbl_csv,
+        guard_frac,
+        emit_plot,
+        overlap_data,
+        manifest_meta,
+    )
+
+
+def _load_repeat_manifest_meta(child_id: str) -> Optional[dict]:
+    child_man = REPO_ROOT / "data" / "raw" / "local_runs" / child_id / MANIFEST_JSON
+    if not child_man.is_file():
+        return None
+    return json.loads(child_man.read_text(encoding="utf-8")).get("metadata")
+
+
+def _run_one_experiment_repeat(
+    cfg: dict,
+    args: argparse.Namespace,
+    rep: int,
+) -> tuple[int, pathlib.Path, pathlib.Path, Optional[dict]]:
+    child_id = f"{args.run_id}_r{rep:02d}"
+    rc = _run_single_experiment(
+        cfg,
+        args,
+        child_id,
+        emit_plot=False,
+        extra_meta={
+            "parent_run_id": args.run_id,
+            "repeat_index": rep,
+            "repeats_total": args.repeats,
+        },
+    )
+    child_proc = REPO_ROOT / "data" / "processed" / child_id
+    child_eval = child_proc / EVAL_JSON
+    child_ov = child_proc / OVERLAP_REPORT_JSON
+    meta = _load_repeat_manifest_meta(child_id)
+    missing_ov = bool(args.with_trace) and not child_ov.is_file()
+    if not child_eval.is_file() or missing_ov:
+        return (rc if rc != EXIT_PASS else EXIT_INCONCLUSIVE), child_eval, child_ov, meta
+    return EXIT_PASS, child_eval, child_ov, meta
+
+
+def _run_experiment_repeats(
+    cfg: dict,
+    args: argparse.Namespace,
+) -> tuple[int, list[pathlib.Path], list[pathlib.Path], Optional[dict]]:
     eval_paths: list[pathlib.Path] = []
     overlap_paths: list[pathlib.Path] = []
     last_manifest_meta: Optional[dict] = None
     for rep in range(1, args.repeats + 1):
-        child_id = f"{args.run_id}_r{rep:02d}"
-        rc = _run_single_experiment(
-            cfg,
-            args,
-            child_id,
-            emit_plot=False,
-            extra_meta={
-                "parent_run_id": args.run_id,
-                "repeat_index": rep,
-                "repeats_total": args.repeats,
-            },
-        )
-        child_proc = REPO_ROOT / "data" / "processed" / child_id
-        child_eval = child_proc / "eval.json"
-        child_ov = child_proc / "overlap_report.json"
-        child_man = REPO_ROOT / "data" / "raw" / "local_runs" / child_id / "manifest.json"
-        if child_man.is_file():
-            last_manifest_meta = json.loads(child_man.read_text(encoding="utf-8")).get("metadata")
-        if not child_eval.is_file():
-            return rc if rc != EXIT_PASS else EXIT_INCONCLUSIVE
-        if args.with_trace and not child_ov.is_file():
-            return rc if rc != EXIT_PASS else EXIT_INCONCLUSIVE
+        rep_rc, child_eval, child_ov, meta = _run_one_experiment_repeat(cfg, args, rep)
+        if meta is not None:
+            last_manifest_meta = meta
+        if rep_rc != EXIT_PASS:
+            return rep_rc, [], [], last_manifest_meta
         eval_paths.append(child_eval)
         if args.with_trace:
             overlap_paths.append(child_ov)
         if rep < args.repeats and args.cooldown_sec > 0.0:
             time.sleep(args.cooldown_sec)
+    return EXIT_PASS, eval_paths, overlap_paths, last_manifest_meta
+
+
+def _aggregate_experiment_traces(
+    args: argparse.Namespace,
+    cons_proc: pathlib.Path,
+    overlap_paths: list[pathlib.Path],
+    last_manifest_meta: Optional[dict],
+) -> tuple[int, Optional[dict]]:
+    if not args.with_trace:
+        return EXIT_PASS, None
+    cons_ov_json = cons_proc / OVERLAP_REPORT_JSON
+    tr_agg_cmd = [
+        sys.executable,
+        str(REPO_ROOT / "analysis" / "trace_overlap_verifier.py"),
+        *[arg for p in overlap_paths for arg in ("--aggregate", str(p))],
+        "--copy-representative-intervals",
+        str(cons_proc / "sched_intervals.csv"),
+        "--report-json",
+        str(cons_ov_json),
+    ]
+    if args.plot:
+        tr_agg_cmd.extend(["--plot", str(REPO_ROOT / "figures" / "forced_idle_overlap.pdf")])
+    tr_rc = subprocess.run(tr_agg_cmd, check=False).returncode
+    cons_overlap_data = json.loads(cons_ov_json.read_text(encoding="utf-8")) if cons_ov_json.is_file() else None
+    if args.policy == "distinct_cookies" and tr_rc != EXIT_PASS:
+        print(format_experiment_summary(args.run_id, None, cons_overlap_data, last_manifest_meta, tr_rc))
+        return tr_rc, cons_overlap_data
+    if args.policy == "scope_thread" and tr_rc != EXIT_VIOLATION:
+        print(
+            f"ERROR: Expected consensus trace overlap violation (exit 1) under --scope thread, got exit {tr_rc}.",
+            file=sys.stderr,
+        )
+        return EXIT_INCONCLUSIVE, cons_overlap_data
+    if tr_rc == EXIT_INCONCLUSIVE:
+        return EXIT_INCONCLUSIVE, cons_overlap_data
+    return EXIT_PASS, cons_overlap_data
+
+
+def cmd_run_experiment(cfg: dict, args: argparse.Namespace) -> int:
+    if not _validate_repeat_args(args):
+        return EXIT_INCONCLUSIVE
+    if args.repeats == 1:
+        return _run_single_experiment(cfg, args, args.run_id, emit_plot=bool(args.plot))
+    if _validate_single_experiment_preconditions(cfg, args) is None:
+        return EXIT_INCONCLUSIVE
+
+    rep_rc, eval_paths, overlap_paths, last_manifest_meta = _run_experiment_repeats(cfg, args)
+    if rep_rc != EXIT_PASS:
+        return rep_rc
 
     cons_proc = REPO_ROOT / "data" / "processed" / args.run_id
     cons_proc.mkdir(parents=True, exist_ok=True)
-    cons_overlap_data: Optional[dict] = None
-    cons_ov_json = cons_proc / "overlap_report.json"
-    if args.with_trace:
-        tr_agg_cmd = [
-            sys.executable,
-            str(REPO_ROOT / "analysis" / "trace_overlap_verifier.py"),
-            *[arg for p in overlap_paths for arg in ("--aggregate", str(p))],
-            "--copy-representative-intervals",
-            str(cons_proc / "sched_intervals.csv"),
-            "--report-json",
-            str(cons_ov_json),
-        ]
-        if args.plot:
-            tr_agg_cmd.extend(["--plot", str(REPO_ROOT / "figures" / "forced_idle_overlap.pdf")])
-        tr_rc = subprocess.run(tr_agg_cmd, check=False).returncode
-        if cons_ov_json.is_file():
-            cons_overlap_data = json.loads(cons_ov_json.read_text(encoding="utf-8"))
-        if args.policy == "distinct_cookies" and tr_rc != EXIT_PASS:
-            print(format_experiment_summary(args.run_id, None, cons_overlap_data, last_manifest_meta, tr_rc))
-            return tr_rc
-        if args.policy == "scope_thread" and tr_rc != EXIT_VIOLATION:
-            print(
-                f"ERROR: Expected consensus trace overlap violation (exit 1) under --scope thread, got exit {tr_rc}.",
-                file=sys.stderr,
-            )
-            return EXIT_INCONCLUSIVE
-        if tr_rc == EXIT_INCONCLUSIVE:
-            return EXIT_INCONCLUSIVE
+    tr_rc, cons_overlap_data = _aggregate_experiment_traces(args, cons_proc, overlap_paths, last_manifest_meta)
+    if tr_rc != EXIT_PASS:
+        return tr_rc
 
-    cons_eval_json = cons_proc / "eval.json"
+    cons_eval_json = cons_proc / EVAL_JSON
     agg_cmd = [
         sys.executable,
         str(REPO_ROOT / "analysis" / "contention_analyzer.py"),
@@ -1333,7 +1554,110 @@ def cmd_run_experiment(cfg: dict, args: argparse.Namespace) -> int:
     return an_rc
 
 
+def _apply_perf_coresched_cookie(policy: str, v_proc: subprocess.Popen, perf_proc: subprocess.Popen) -> int:
+    if policy not in {"same_cookie", "distinct_cookies"}:
+        return 0
+    mode_flag = "share" if policy == "same_cookie" else "isolate"
+    ctl_rc = subprocess.run(
+        [
+            "sudo",
+            str(REPO_ROOT / "bin" / "coresched_ctl"),
+            mode_flag,
+            FLAG_VICTIM,
+            str(v_proc.pid),
+            FLAG_OBSERVER,
+            str(perf_proc.pid),
+            FLAG_SCOPE,
+            CORESCHED_SCOPE_THREAD_GROUP,
+        ],
+        check=False,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    ).returncode
+    if ctl_rc != 0:
+        v_proc.kill()
+        perf_proc.kill()
+        v_proc.wait()
+        perf_proc.wait()
+    return ctl_rc
+
+
+def _run_single_perf_repeat(
+    probe_bin: str,
+    policy: str,
+    rep: int,
+    v_cpu: int,
+    o_cpu: int,
+    args: argparse.Namespace,
+) -> tuple[int, Optional[dict]]:
+    # Continuous co-runner ensures 100% concurrent contention during perf measurement window.
+    v_proc = spawn_paused(
+        [probe_bin, "--mode", "observe", "--n", str(args.n_muls), "--timer", args.timer, "--samples", "0", "--cpu", str(v_cpu), "--out", "/dev/null"]
+    )
+    perf_proc = spawn_paused(
+        [
+            "sudo",
+            "perf",
+            "stat",
+            "-x",
+            ",",
+            "-e",
+            "duration_time,task-clock,context-switches,cpu-migrations,cycles,instructions",
+            "--",
+            probe_bin,
+            "--mode",
+            "observe",
+            "--n",
+            str(args.n_muls),
+            "--timer",
+            args.timer,
+            "--samples",
+            str(args.samples),
+            "--cpu",
+            str(o_cpu),
+            "--out",
+            "/dev/null",
+        ],
+        capture_stderr=True,
+    )
+    ctl_rc = _apply_perf_coresched_cookie(policy, v_proc, perf_proc)
+    if ctl_rc != 0:
+        return ctl_rc, None
+
+    t0 = time.monotonic()
+    resume_process(v_proc.pid)
+    resume_process(perf_proc.pid)
+    _out, stderr_txt = perf_proc.communicate()
+    wall_ms = (time.monotonic() - t0) * 1000.0
+    v_proc.send_signal(signal.SIGTERM)
+    v_rc = v_proc.wait(timeout=10)
+
+    if perf_proc.returncode != 0 or v_rc != 0:
+        print(
+            f"ERROR: perf policy '{policy}' repeat {rep} failed (perf={perf_proc.returncode}, victim={v_rc}): {stderr_txt}",
+            file=sys.stderr,
+        )
+        return EXIT_INCONCLUSIVE, None
+
+    parsed = parse_perf_stat_stderr(stderr_txt or "", wall_duration_ms=wall_ms)
+    row = {
+        "policy": policy,
+        "repeat": rep,
+        "total_threads": 2,
+        "duration_ms": f"{parsed['duration_ms']:.4f}",
+        "task_clock_ms": f"{parsed['task_clock_ms']:.4f}",
+        "context_switches": int(parsed["context_switches"]),
+        "cpu_migrations": int(parsed["cpu_migrations"]),
+        "cycles": int(parsed["cycles"]),
+        "instructions": int(parsed["instructions"]),
+    }
+    return EXIT_PASS, row
+
+
 def cmd_run_perf_policies(cfg: dict, args: argparse.Namespace) -> int:
+    if args.repeats < 1:
+        print(f"ERROR: --repeats must be >= 1 (got {args.repeats}).", file=sys.stderr)
+        return EXIT_INCONCLUSIVE
     if not _require_debian_gate():
         return EXIT_INCONCLUSIVE
     if not shutil.which("perf"):
@@ -1349,8 +1673,8 @@ def cmd_run_perf_policies(cfg: dict, args: argparse.Namespace) -> int:
     if not _check_native_slice_cpus(cfg, needed):
         return EXIT_INCONCLUSIVE
 
-    run_dir = REPO_ROOT / "data" / "raw" / "local_runs" / run_id
-    proc_dir = REPO_ROOT / "data" / "processed" / run_id
+    run_dir = REPO_ROOT / "data" / "raw" / "local_runs" / args.run_id
+    proc_dir = REPO_ROOT / "data" / "processed" / args.run_id
     run_dir.mkdir(parents=True, exist_ok=True)
     proc_dir.mkdir(parents=True, exist_ok=True)
 
@@ -1364,90 +1688,10 @@ def cmd_run_perf_policies(cfg: dict, args: argparse.Namespace) -> int:
         v_cpu = int(cpu_cfg["victim_primary"])
         o_cpu = int(cpu_cfg["observer_presets"]["same_l3"] if policy == "different_core" else cpu_cfg["observer_presets"]["smt"])
         for rep in range(args.repeats):
-            # Continuous co-runner ensures 100% concurrent contention during perf measurement window.
-            v_proc = spawn_paused(
-                [probe_bin, "--mode", "observe", "--n", str(args.n_muls), "--timer", args.timer, "--samples", "0", "--cpu", str(v_cpu), "--out", "/dev/null"]
-            )
-            perf_proc = spawn_paused(
-                [
-                    "sudo",
-                    "perf",
-                    "stat",
-                    "-x",
-                    ",",
-                    "-e",
-                    "duration_time,task-clock,context-switches,cpu-migrations,cycles,instructions",
-                    "--",
-                    probe_bin,
-                    "--mode",
-                    "observe",
-                    "--n",
-                    str(args.n_muls),
-                    "--timer",
-                    args.timer,
-                    "--samples",
-                    str(args.samples),
-                    "--cpu",
-                    str(o_cpu),
-                    "--out",
-                    "/dev/null",
-                ],
-                capture_stderr=True,
-            )
-            if policy in {"same_cookie", "distinct_cookies"}:
-                mode_flag = "share" if policy == "same_cookie" else "isolate"
-                ctl_rc = subprocess.run(
-                    [
-                        "sudo",
-                        str(REPO_ROOT / "bin" / "coresched_ctl"),
-                        mode_flag,
-                        "--victim",
-                        str(v_proc.pid),
-                        "--observer",
-                        str(perf_proc.pid),
-                        "--scope",
-                        "thread-group",
-                    ],
-                    check=False,
-                    stdout=subprocess.DEVNULL,
-                    stderr=subprocess.DEVNULL,
-                ).returncode
-                if ctl_rc != 0:
-                    v_proc.kill()
-                    perf_proc.kill()
-                    v_proc.wait()
-                    perf_proc.wait()
-                    return ctl_rc
-
-            t0 = time.monotonic()
-            resume_process(v_proc.pid)
-            resume_process(perf_proc.pid)
-            _out, stderr_txt = perf_proc.communicate()
-            wall_ms = (time.monotonic() - t0) * 1000.0
-            v_proc.send_signal(signal.SIGTERM)
-            v_rc = v_proc.wait(timeout=10)
-
-            if perf_proc.returncode != 0 or v_rc != 0:
-                print(
-                    f"ERROR: perf policy '{policy}' repeat {rep} failed (perf={perf_proc.returncode}, victim={v_rc}): {stderr_txt}",
-                    file=sys.stderr,
-                )
-                return EXIT_INCONCLUSIVE
-
-            parsed = parse_perf_stat_stderr(stderr_txt or "", wall_duration_ms=wall_ms)
-            rows.append(
-                {
-                    "policy": policy,
-                    "repeat": rep,
-                    "total_threads": 2,
-                    "duration_ms": f"{parsed['duration_ms']:.4f}",
-                    "task_clock_ms": f"{parsed['task_clock_ms']:.4f}",
-                    "context_switches": int(parsed["context_switches"]),
-                    "cpu_migrations": int(parsed["cpu_migrations"]),
-                    "cycles": int(parsed["cycles"]),
-                    "instructions": int(parsed["instructions"]),
-                }
-            )
+            rep_rc, row = _run_single_perf_repeat(probe_bin, policy, rep, v_cpu, o_cpu, args)
+            if rep_rc != EXIT_PASS or row is None:
+                return rep_rc
+            rows.append(row)
 
     with perf_csv.open("w", encoding="utf-8", newline="") as fh:
         w = csv.DictWriter(fh, fieldnames=list(rows[0].keys()))
@@ -1505,7 +1749,7 @@ def cmd_plan_suite(cfg: dict, repeats: int = 10) -> int:
         f"# KVM/QEMU cross-VM experiments ({repeats}-run consensus for B4-B8b)",
         "make vms-start TOPO=smt SMP=1 && python3 analysis/experiment_runner.py sync-guests",
         f"python3 analysis/experiment_runner.py run-experiment --run-id b4_kvm_smt_unisolated --regime kvm --topology smt --smp 1 --policy unisolated {rep_flags} --allow-unequal-victim-time --with-trace",
-        f"python3 analysis/experiment_runner.py run-experiment --run-id b5_kvm_h1_scope_thread --regime kvm --topology smt --smp 1 --policy scope_thread {rep_flags} --with-trace",
+        f"python3 analysis/experiment_runner.py run-experiment --run-id b5_kvm_h1_scope_thread --regime kvm --topology smt --smp 1 --policy scope_thread {rep_flags} --allow-unequal-victim-time --with-trace",
         f"python3 analysis/experiment_runner.py run-experiment --run-id b6_kvm_smt_distinct --regime kvm --topology smt --smp 1 --policy distinct_cookies {rep_flags} --with-trace --plot",
         "make vms-stop",
         "",
@@ -1526,6 +1770,10 @@ def cmd_plan_suite(cfg: dict, repeats: int = 10) -> int:
         'python3 analysis/contention_analyzer.py compare-runs --run "B2 Native Unisolated=data/processed/b2_native_unisolated/eval.json" --run "B3 Native PR_SCHED_CORE=data/processed/b3_native_distinct/eval.json" --run "B4 KVM Unisolated=data/processed/b4_kvm_smt_unisolated/eval.json" --overlap "B4 KVM Unisolated=data/processed/b4_kvm_smt_unisolated/overlap_report.json" --run "B5 KVM H1 (--scope thread)=data/processed/b5_kvm_h1_scope_thread/eval.json" --overlap "B5 KVM H1 (--scope thread)=data/processed/b5_kvm_h1_scope_thread/overlap_report.json" --run "B6 KVM PR_SCHED_CORE=data/processed/b6_kvm_smt_distinct/eval.json" --overlap "B6 KVM PR_SCHED_CORE=data/processed/b6_kvm_smt_distinct/overlap_report.json" --run "B7 KVM 2-vCPU=data/processed/b7_kvm_smt_2vcpu/eval.json" --overlap "B7 KVM 2-vCPU=data/processed/b7_kvm_smt_2vcpu/overlap_report.json" --run "B8a KVM Same-L3=data/processed/b8a_kvm_same_l3/eval.json" --run "B8b KVM Cross-CCX=data/processed/b8b_kvm_cross_ccx/eval.json" --out-csv data/processed/experiment_summary.csv --out-full-csv data/processed/experiment_full_metrics.csv --out-md data/processed/experiment_summary.md --plot figures/dudect_welch.pdf',
         "python3 analysis/infographic_generator.py experiment-dashboard --calibration-json data/processed/b1_calibration_n1_30/calibration_summary.json --overlap-json data/processed/b6_kvm_smt_distinct/overlap_report.json --unisolated-json data/processed/b4_kvm_smt_unisolated/eval.json --isolated-json data/processed/b6_kvm_smt_distinct/eval.json --perf-csv data/raw/local_runs/b9_perf_4policy/perf_policies.csv --out-pdf figures/experiment_dashboard.pdf --out-svg docs/figures/experiment_dashboard.svg",
         "python3 analysis/infographic_generator.py timeline-comparison --broken-intervals data/processed/b5_kvm_h1_scope_thread/sched_intervals.csv --broken-report data/processed/b5_kvm_h1_scope_thread/overlap_report.json --isolated-intervals data/processed/b6_kvm_smt_distinct/sched_intervals.csv --isolated-report data/processed/b6_kvm_smt_distinct/overlap_report.json --out-pdf figures/h1_vs_isolated_timeline.pdf --out-svg docs/figures/h1_vs_isolated_timeline.svg",
+        "python3 analysis/infographic_generator.py triangulation-dashboard --secondary-dir data/raw/secondary --div-smt-json data/processed/div_smt_welch_t_results.json --calibration-json data/processed/b1_calibration_n1_30/calibration_summary.json --full-metrics-csv data/processed/experiment_full_metrics.csv --perf-summary-csv data/processed/b9_perf_4policy/perf_summary.csv --out-pdf figures/triangulation_dashboard.pdf --out-svg docs/figures/triangulation_dashboard.svg",
+        "python3 analysis/infographic_generator.py matrix-scorecard --full-metrics-csv data/processed/experiment_full_metrics.csv --out-pdf figures/matrix_scorecard.pdf --out-svg docs/figures/matrix_scorecard.svg",
+        "python3 analysis/infographic_generator.py perf-mechanism --perf-csv data/raw/local_runs/b9_perf_4policy/perf_policies.csv --perf-summary-csv data/processed/b9_perf_4policy/perf_summary.csv --out-pdf figures/perf_mechanism.pdf --out-svg docs/figures/perf_mechanism.svg",
+        'python3 analysis/infographic_generator.py repeat-stability --eval-json "B2 Native Unisolated=data/processed/b2_native_unisolated/eval.json" --eval-json "B3 Native PR_SCHED_CORE=data/processed/b3_native_distinct/eval.json" --eval-json "B4 KVM Unisolated=data/processed/b4_kvm_smt_unisolated/eval.json" --eval-json "B5 KVM H1 (--scope thread)=data/processed/b5_kvm_h1_scope_thread/eval.json" --eval-json "B6 KVM PR_SCHED_CORE=data/processed/b6_kvm_smt_distinct/eval.json" --eval-json "B7 KVM 2-vCPU=data/processed/b7_kvm_smt_2vcpu/eval.json" --eval-json "B8a KVM Same-L3=data/processed/b8a_kvm_same_l3/eval.json" --eval-json "B8b KVM Cross-CCX=data/processed/b8b_kvm_cross_ccx/eval.json" --overlap-json "B4 KVM Unisolated=data/processed/b4_kvm_smt_unisolated/overlap_report.json" --overlap-json "B5 KVM H1 (--scope thread)=data/processed/b5_kvm_h1_scope_thread/overlap_report.json" --overlap-json "B6 KVM PR_SCHED_CORE=data/processed/b6_kvm_smt_distinct/overlap_report.json" --overlap-json "B7 KVM 2-vCPU=data/processed/b7_kvm_smt_2vcpu/overlap_report.json" --calibration-json data/processed/b1_calibration_n1_30/calibration_summary.json --out-pdf figures/repeat_stability.pdf --out-svg docs/figures/repeat_stability.svg',
     ]
     print("\n".join(steps))
     return EXIT_PASS

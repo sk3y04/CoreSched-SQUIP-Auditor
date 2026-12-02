@@ -454,6 +454,55 @@ class TestExperimentRunner(unittest.TestCase):
             self.assertTrue(any("--aggregate" in cmd and "--copy-representative-intervals" in cmd for cmd in subproc_cmds))
             self.assertTrue(any("aggregate-evals" in cmd and "--out-repeats-csv" in cmd for cmd in subproc_cmds))
 
+    def test_cmd_run_perf_policies_uses_args_run_id_and_rejects_bad_repeats(self) -> None:
+        import contextlib
+        import io
+        from unittest import mock
+
+        cfg = er.load_lab_toml()
+        parser = er.build_arg_parser()
+        with tempfile.TemporaryDirectory() as tmp:
+            fake_root = pathlib.Path(tmp)
+            (fake_root / "bin").mkdir()
+            (fake_root / "analysis").mkdir()
+            (fake_root / "figures").mkdir()
+
+            def fake_spawn(cmd, capture_stderr=False):
+                proc = mock.Mock()
+                proc.pid = 4242 if capture_stderr else 4141
+                proc.returncode = 0
+                if capture_stderr:
+                    proc.communicate.return_value = (
+                        "",
+                        "100000000,ns,duration_time\n99.5,msec,task-clock\n2,,context-switches\n0,,cpu-migrations\n400000000,,cycles\n400000000,,instructions\n",
+                    )
+                else:
+                    proc.wait.return_value = 0
+                return proc
+
+            with (
+                mock.patch.object(er, "REPO_ROOT", fake_root),
+                mock.patch.object(er, "_require_debian_gate", return_value=True),
+                mock.patch.object(er, "_check_native_slice_cpus", return_value=True),
+                mock.patch.object(er.shutil, "which", return_value="/usr/bin/perf"),
+                mock.patch.object(er, "spawn_paused", side_effect=fake_spawn),
+                mock.patch.object(er, "resume_process"),
+                mock.patch.object(er.subprocess, "run", return_value=mock.Mock(returncode=0)),
+                contextlib.redirect_stdout(io.StringIO()),
+                contextlib.redirect_stderr(io.StringIO()),
+            ):
+                bad_rc = er.cmd_run_perf_policies(cfg, parser.parse_args(["run-perf-policies", "--repeats", "0"]))
+                self.assertEqual(bad_rc, 2)
+
+                ok_rc = er.cmd_run_perf_policies(
+                    cfg,
+                    parser.parse_args(["run-perf-policies", "--run-id", "b9_unit_test", "--repeats", "1"]),
+                )
+            self.assertEqual(ok_rc, 0)
+            self.assertTrue((fake_root / "data" / "raw" / "local_runs" / "b9_unit_test" / "perf_policies.csv").is_file())
+            self.assertTrue((fake_root / "data" / "raw" / "local_runs" / "b9_unit_test" / "manifest.json").is_file())
+            self.assertTrue((fake_root / "data" / "processed" / "b9_unit_test").is_dir())
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -116,6 +116,8 @@ class TestRepoHygiene(unittest.TestCase):
             REPO_ROOT / "Makefile",
             REPO_ROOT / "env" / "bootstrap_host.sh",
             REPO_ROOT / "env" / "build_sched_core_kernel.sh",
+            REPO_ROOT / "env" / "run_full_suite.sh",
+            REPO_ROOT / "env" / "render_graphics.sh",
             REPO_ROOT / "env" / "labctl.py",
             REPO_ROOT / "analysis" / "trace_overlap_verifier.py",
             REPO_ROOT / "analysis" / "contention_analyzer.py",
@@ -133,6 +135,8 @@ class TestRepoHygiene(unittest.TestCase):
         for script_path in (
             REPO_ROOT / "env" / "bootstrap_host.sh",
             REPO_ROOT / "env" / "build_sched_core_kernel.sh",
+            REPO_ROOT / "env" / "run_full_suite.sh",
+            REPO_ROOT / "env" / "render_graphics.sh",
         ):
             script_text = script_path.read_text(encoding="utf-8")
             for forbidden in ("parted", "mkfs", "debootstrap", "chroot", "grub-install"):

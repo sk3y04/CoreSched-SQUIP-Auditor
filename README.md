@@ -14,7 +14,7 @@ It combines deterministic Lab-as-Code host/VM provisioning, C11 trust-cookie enf
 | **CoreSched Controller** | [`src/coresched_ctl.c`](src/coresched_ctl.c) | Enforces `PR_SCHED_CORE_SCOPE_THREAD_GROUP` across every `/proc/<PID>/task/<TID>`, audits `PR_SCHED_CORE_GET`, detects `0x0` vCPU cookie leaks, and outputs `cookie_audit.json`. |
 | **Trace Overlap Verifier** | [`analysis/trace_overlap_verifier.py`](analysis/trace_overlap_verifier.py) | Reconstructs `x86-tsc` `sched_switch` `[t_in, t_out]` execution intervals on sibling logical CPUs, detects Case D `swapper` forced-idle transitions, and outputs `overlap_report.json`. |
 | **Statistical Analyzer** | [`analysis/contention_analyzer.py`](analysis/contention_analyzer.py) | Streaming `.csv`/`.csv.gz`/`.csv.xz` statistical engine (`dudect` Welch's $t$, KS $D$, Mann–Whitney $U$, Cohen's $d$, ROC-AUC, 1,000-permutation CI, $I_{\text{corr}}$, `victim_equal_time_check`) + vector PDF plotting. |
-| **Infographic Generator** | [`analysis/infographic_generator.py`](analysis/infographic_generator.py) | Multi-panel vector PDF/SVG figure renderer (`secondary-dashboard`, `experiment-dashboard`, `distribution-panel`, `distribution-comparison`, `timeline-comparison`). |
+| **Infographic Generator** | [`analysis/infographic_generator.py`](analysis/infographic_generator.py) | Multi-panel vector PDF/SVG figure renderer + self-contained HTML gallery (`secondary-dashboard`, `experiment-dashboard`, `triangulation-dashboard`, `matrix-scorecard`, `perf-mechanism`, `repeat-stability`, `distribution-panel`, `distribution-comparison`, `timeline-comparison`, `build-gallery`). |
 | **Probe, Victim & PTP** | [`src/squip_probe.c`](src/squip_probe.c), [`src/victim_workload.c`](src/victim_workload.c), [`src/ptp_sync.c`](src/ptp_sync.c) | Unprivileged `sqrtsd` + $N \in \{1..30\}$ `imulq` + `rdpru`/`rdtsc` probe (`objdump -d` verified), `/dev/urandom`-randomised equal-time binary victim, and `/dev/ptp0` KVM clock synchroniser. |
 | **Experiment Runner** | [`analysis/experiment_runner.py`](analysis/experiment_runner.py) | End-to-end native and KVM/QEMU experiment orchestrator (`sync-guests`, `run-calibration`, `run-experiment`, `run-perf-policies`, `plan-suite`, `seal-run`). |
 
@@ -150,12 +150,54 @@ python3 analysis/infographic_generator.py timeline-comparison \
   --broken-report data/processed/b5_kvm_h1_scope_thread/overlap_report.json \
   --isolated-intervals data/processed/b6_kvm_smt_distinct/sched_intervals.csv \
   --isolated-report data/processed/b6_kvm_smt_distinct/overlap_report.json \
-  --out-pdf figures/h1_vs_isolated_timeline.pdf --out-svg figures/h1_vs_isolated_timeline.svg
+  --out-pdf figures/h1_vs_isolated_timeline.pdf --out-svg docs/figures/h1_vs_isolated_timeline.svg
+
+python3 analysis/infographic_generator.py triangulation-dashboard \
+  --secondary-dir data/raw/secondary \
+  --div-smt-json data/processed/div_smt_welch_t_results.json \
+  --calibration-json data/processed/b1_calibration_n1_30/calibration_summary.json \
+  --full-metrics-csv data/processed/experiment_full_metrics.csv \
+  --perf-summary-csv data/processed/b9_perf_4policy/perf_summary.csv \
+  --out-pdf figures/triangulation_dashboard.pdf --out-svg docs/figures/triangulation_dashboard.svg
+
+python3 analysis/infographic_generator.py matrix-scorecard \
+  --full-metrics-csv data/processed/experiment_full_metrics.csv \
+  --out-pdf figures/matrix_scorecard.pdf --out-svg docs/figures/matrix_scorecard.svg
+
+python3 analysis/infographic_generator.py perf-mechanism \
+  --perf-csv data/raw/local_runs/b9_perf_4policy/perf_policies.csv \
+  --perf-summary-csv data/processed/b9_perf_4policy/perf_summary.csv \
+  --out-pdf figures/perf_mechanism.pdf --out-svg docs/figures/perf_mechanism.svg
+
+# Multi-repeat consensus stability (for 10-repeat consensus JSONs):
+python3 analysis/infographic_generator.py repeat-stability \
+  --eval-json "B2 Native Unisolated=data/processed/b2_native_unisolated/eval.json" \
+  --eval-json "B3 Native PR_SCHED_CORE=data/processed/b3_native_distinct/eval.json" \
+  --eval-json "B4 KVM Unisolated=data/processed/b4_kvm_smt_unisolated/eval.json" \
+  --eval-json "B5 KVM H1 (--scope thread)=data/processed/b5_kvm_h1_scope_thread/eval.json" \
+  --eval-json "B6 KVM PR_SCHED_CORE=data/processed/b6_kvm_smt_distinct/eval.json" \
+  --eval-json "B7 KVM 2-vCPU=data/processed/b7_kvm_smt_2vcpu/eval.json" \
+  --eval-json "B8a KVM Same-L3=data/processed/b8a_kvm_same_l3/eval.json" \
+  --eval-json "B8b KVM Cross-CCX=data/processed/b8b_kvm_cross_ccx/eval.json" \
+  --overlap-json "B4 KVM Unisolated=data/processed/b4_kvm_smt_unisolated/overlap_report.json" \
+  --overlap-json "B5 KVM H1 (--scope thread)=data/processed/b5_kvm_h1_scope_thread/overlap_report.json" \
+  --overlap-json "B6 KVM PR_SCHED_CORE=data/processed/b6_kvm_smt_distinct/overlap_report.json" \
+  --overlap-json "B7 KVM 2-vCPU=data/processed/b7_kvm_smt_2vcpu/overlap_report.json" \
+  --calibration-json data/processed/b1_calibration_n1_30/calibration_summary.json \
+  --out-pdf figures/repeat_stability.pdf --out-svg docs/figures/repeat_stability.svg
 ```
 
 ### 4. Bare-Metal Debian 13 KVM Lab Workflow
 
-See [`env/HOST_INSTALL.md`](env/HOST_INSTALL.md) for bare-metal Debian 13 installation, [`env/README.md`](env/README.md) for Lab-as-Code provisioning, and [`docs/DEBIAN_EXECUTION_RUNBOOK.md`](docs/DEBIAN_EXECUTION_RUNBOOK.md) for the step-by-step bare-metal sequence (`bootstrap_host.sh` → `make host-kernel-sched-core` → `make preflight` → `make vms-build` → `analysis/experiment_runner.py`).
+See [`env/HOST_INSTALL.md`](env/HOST_INSTALL.md) for bare-metal Debian 13 installation, [`env/README.md`](env/README.md) for Lab-as-Code provisioning, and [`docs/DEBIAN_EXECUTION_RUNBOOK.md`](docs/DEBIAN_EXECUTION_RUNBOOK.md) for the step-by-step bare-metal sequence (`bootstrap_host.sh` → `make host-kernel-sched-core` → `make preflight` → `make vms-build` → `analysis/experiment_runner.py`). On an already provisioned headless Debian 13 (`trixie`) host, run the entire 10-repeat capture and statistical analysis unattended, then render and view all 8 infographics + `figures/report_gallery.html` on any GUI machine with `data/`:
+
+```bash
+# On headless Debian 13 bare-metal host (captures + data/processed/*, no matplotlib needed):
+./env/run_full_suite.sh    # or: make run-suite REPEATS=10 (supports --dry-run)
+
+# On any GUI workstation holding data/:
+./env/render_graphics.sh --open
+```
 
 ### 5. Primary Experimental Data & Reproducibility
 
@@ -194,6 +236,8 @@ Full per-run outputs reside in [`experiment_summary.md`](data/processed/experime
 | **B8a KVM Same-L3** | `control` (`ISOLATION_VERIFIED`) | — | `2.1290` | `0.4837` / `[0.4557, 0.5438]` ($p=0.810190$) | `0.009024` (MM `0.021640`) |
 | **B8b KVM Cross-CCX** | `control` (`ISOLATION_VERIFIED`) | — | `1.2107` | `0.4651` / `[0.4611, 0.5372]` ($p=0.975025$) | `0.011959` (MM `0.021640`) |
 
+![Full B2–B8b Empirical Verification Matrix](docs/figures/matrix_scorecard.svg)
+
 ![H1 Scope-Failure Control vs. Enforced Thread-Group Core Scheduling](docs/figures/h1_vs_isolated_timeline.svg)
 
 ![Before vs. After Linux Core Scheduling Timing Distributions](docs/figures/distribution_before_after.svg)
@@ -209,11 +253,15 @@ Ftrace-free `perf stat` sweep (`30` repeats per policy, `2` threads on `32` logi
 | `distinct_cookies` | `820.94` | `+3.83%` | `2.04` | `0.4867` |
 | `different_core` | `399.55` | `-49.46%` | `2.04` | `0.9977` |
 
+![B9 Forced-Idle Microarchitectural Mechanism](docs/figures/perf_mechanism.svg)
+
 ### Reference Literature & Mitigation Synthesis
 
 Reproducible evaluation of the SHA-256-verified reference datasets in [`data/raw/secondary/`](data/raw/secondary/README.md) ([`secondary_meta_summary.csv`](data/processed/secondary_meta_summary.csv) and [`div_smt_welch_t_results.json`](data/processed/div_smt_welch_t_results.json)) confirms single-trace `DIV-SMT` leakage (`max |t| = 22.71`, held-out balanced accuracy `63.94%` vs. 1,000-permutation null 95% CI `[48.78%, 51.14%]`) alongside published cross-VM SQUIP, residual IPI, and core-scheduling overhead bounds:
 
 ![Reference Microarchitectural Threat & Mitigation Synthesis](docs/figures/secondary_dashboard.svg)
+
+![Primary Bare-Metal vs. Reference Literature Triangulation](docs/figures/triangulation_dashboard.svg)
 
 ### Measurement & Provenance Notes
 

@@ -30,8 +30,10 @@ import hashlib
 import json
 import lzma
 import math
+import os
 import pathlib
 import sys
+import tempfile
 from typing import Optional
 
 import numpy as np
@@ -48,6 +50,32 @@ EXIT_INCONCLUSIVE = 2
 
 WELCH_THRESHOLD = 4.5
 STRONG_LEAK_THRESHOLD = 10.0
+
+REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
+XLABEL_CROP_PERCENTILE = "Upper-Tail Crop Percentile (%)"
+
+
+def _resolve_safe_path(raw: str | pathlib.Path) -> pathlib.Path:
+    """Canonicalize a CLI path and confine it to repo, CWD, or system temp roots."""
+    resolved_str = os.path.realpath(os.fspath(raw))
+    for root_dir in (
+        os.path.realpath(os.fspath(REPO_ROOT)),
+        os.path.realpath(os.getcwd()),
+        os.path.realpath(tempfile.gettempdir()),
+    ):
+        prefix = root_dir.rstrip(os.sep) + os.sep
+        if (
+            os.path.commonpath([root_dir, resolved_str]) == root_dir
+            and (resolved_str == root_dir or resolved_str.startswith(prefix))
+        ):
+            resolved = pathlib.Path(resolved_str).resolve()
+            if resolved.is_relative_to(pathlib.Path(root_dir)):
+                return resolved
+    raise ValueError(f"Path outside allowed roots (repo, cwd, tempdir): {raw}")
+
+
+def _resolve_opt_path(raw: Optional[str]) -> Optional[pathlib.Path]:
+    return _resolve_safe_path(raw) if raw else None
 
 
 def scientific_stack_versions() -> dict[str, str]:
@@ -827,7 +855,7 @@ def render_welch_curve_plot(plot_path: pathlib.Path, result: dict) -> None:
     ax.plot(xs, ys, marker="o", markersize=3, linewidth=1.8, color="#2563eb", label="|Welch's t|")
     ax.axhline(WELCH_THRESHOLD, color="#dc2626", linestyle="--", linewidth=1.3, label="Threshold |t| = 4.5")
     ax.set_ylim(0.0, max(max(ys, default=0.0) * 1.18, WELCH_THRESHOLD * 1.35))
-    ax.set_xlabel("Upper-Tail Crop Percentile (%)")
+    ax.set_xlabel(XLABEL_CROP_PERCENTILE)
     ax.set_ylabel("|Welch's t|")
     ax.set_title(
         f"dudect Welch's t Curve ({result['mode']}) — max |t| = {result['welch_dudect']['max_abs_welch_t']:.2f}"
@@ -1401,7 +1429,38 @@ def _parse_label_path(spec: str) -> tuple[str, pathlib.Path]:
     raw_path = raw_path.strip()
     if not label or not raw_path:
         raise ValueError(f"Empty label or path in specification {spec!r}")
-    return label, pathlib.Path(raw_path)
+    return label, _resolve_safe_path(raw_path)
+
+
+def _fmt_cons_range(is_cons: bool, lo: object, hi: object, suffix: str = "") -> str:
+    if is_cons and lo != "" and hi != "":
+        return f" `[{lo}–{hi}{suffix}]`"
+    return ""
+
+
+def _format_summary_markdown_row(r: dict) -> str:
+    repeats = int(r.get("repeats") or 1)
+    is_cons = repeats > 1
+    agree_str = f" {r['verdict_agreement']}" if is_cons and r.get("verdict_agreement") else ""
+    verdict_col = f"`{r['mode']}` (`{r['verdict']}`{agree_str})"
+
+    if r["overlap_pct"] != "":
+        ov_range = _fmt_cons_range(is_cons, r.get("overlap_pct_min", ""), r.get("overlap_pct_max", ""), "%")
+        cd_range = _fmt_cons_range(is_cons, r.get("case_d_min", ""), r.get("case_d_max", ""))
+        ov_str = f"{r['overlap_pct']}%{ov_range} (`{r['case_d_transitions']}`{cd_range} Case D)"
+    else:
+        ov_str = "—"
+
+    t_range = _fmt_cons_range(is_cons, r.get("max_abs_welch_t_min", ""), r.get("max_abs_welch_t_max", ""))
+    t_str = f"`{r['max_abs_welch_t']}`{t_range}"
+
+    ba_range = _fmt_cons_range(is_cons, r.get("balanced_accuracy_min", ""), r.get("balanced_accuracy_max", ""))
+    ci_str = f"`{r['balanced_accuracy']}`{ba_range} / `[{r['perm_ci95_low']}, {r['perm_ci95_high']}]` ($p={r['perm_p_value']}$)"
+
+    mi_range = _fmt_cons_range(is_cons, r.get("mi_corrected_bits_min", ""), r.get("mi_corrected_bits_max", ""))
+    mi_str = f"`{r['mi_corrected_bits']}`{mi_range} (MM `{r['mi_miller_madow_bias_bits']}`)"
+
+    return f"| **{r['label']}** | {verdict_col} | {ov_str} | {t_str} | {ci_str} | {mi_str} |"
 
 
 def format_summary_markdown_table(summary_rows: list[dict]) -> str:
@@ -1410,44 +1469,7 @@ def format_summary_markdown_table(summary_rows: list[dict]) -> str:
         "| Experiment / Policy | Mode / Verdict | Overlap % (`Case D`) | `max |t|` (`dudect`) | Held-Out Bal. Acc / Null 95% CI | $I_{\\text{corr}}(X;Y)$ (bits) |",
         "| --- | --- | :---: | :---: | :---: | :---: |",
     ]
-    for r in summary_rows:
-        repeats = int(r.get("repeats") or 1)
-        is_cons = repeats > 1
-        agree_str = f" {r['verdict_agreement']}" if is_cons and r.get("verdict_agreement") else ""
-        verdict_col = f"`{r['mode']}` (`{r['verdict']}`{agree_str})"
-
-        if r["overlap_pct"] != "":
-            ov_min = r.get("overlap_pct_min", "")
-            ov_max = r.get("overlap_pct_max", "")
-            cd_min = r.get("case_d_min", "")
-            cd_max = r.get("case_d_max", "")
-            ov_range = f" `[{ov_min}–{ov_max}%]`" if is_cons and ov_min != "" and ov_max != "" else ""
-            cd_range = f" `[{cd_min}–{cd_max}]`" if is_cons and cd_min != "" and cd_max != "" else ""
-            ov_str = f"{r['overlap_pct']}%{ov_range} (`{r['case_d_transitions']}`{cd_range} Case D)"
-        else:
-            ov_str = "—"
-
-        t_min = r.get("max_abs_welch_t_min", "")
-        t_max = r.get("max_abs_welch_t_max", "")
-        t_str = (
-            f"`{r['max_abs_welch_t']}` `[{t_min}–{t_max}]`"
-            if is_cons and t_min != "" and t_max != ""
-            else f"`{r['max_abs_welch_t']}`"
-        )
-
-        ba_min = r.get("balanced_accuracy_min", "")
-        ba_max = r.get("balanced_accuracy_max", "")
-        ba_range = f" `[{ba_min}–{ba_max}]`" if is_cons and ba_min != "" and ba_max != "" else ""
-        ci_str = f"`{r['balanced_accuracy']}`{ba_range} / `[{r['perm_ci95_low']}, {r['perm_ci95_high']}]` ($p={r['perm_p_value']}$)"
-
-        mi_min = r.get("mi_corrected_bits_min", "")
-        mi_max = r.get("mi_corrected_bits_max", "")
-        mi_range = f" `[{mi_min}–{mi_max}]`" if is_cons and mi_min != "" and mi_max != "" else ""
-        mi_str = f"`{r['mi_corrected_bits']}`{mi_range} (MM `{r['mi_miller_madow_bias_bits']}`)"
-
-        lines.append(
-            f"| **{r['label']}** | {verdict_col} | {ov_str} | {t_str} | {ci_str} | {mi_str} |"
-        )
+    lines.extend(_format_summary_markdown_row(r) for r in summary_rows)
     return "\n".join(lines) + "\n"
 
 
@@ -1490,112 +1512,90 @@ def _summarize_numeric_series(vals: list[float], digits: int = 6) -> dict:
     }
 
 
-def aggregate_eval_reports(
-    eval_paths: list[pathlib.Path],
-    overlap_paths: Optional[list[pathlib.Path]] = None,
-) -> tuple[dict, list[dict]]:
-    """Aggregate K repeat eval.json (+ optional overlap_report.json) into a consensus report."""
-    if not eval_paths:
-        raise ValueError("At least one eval.json path is required.")
-    if overlap_paths and len(overlap_paths) != len(eval_paths):
-        raise ValueError(
-            f"Number of --overlap files ({len(overlap_paths)}) must match --eval files ({len(eval_paths)})."
-        )
-
-    evals: list[dict] = []
-    for p in eval_paths:
+def _load_json_report_list(paths: list[pathlib.Path], label: str) -> list[dict]:
+    reports: list[dict] = []
+    for p in paths:
         if not p.is_file():
-            raise FileNotFoundError(f"Eval JSON not found: {p}")
-        evals.append(json.loads(p.read_text(encoding="utf-8")))
+            raise FileNotFoundError(f"{label} not found: {p}")
+        reports.append(json.loads(p.read_text(encoding="utf-8")))
+    return reports
 
-    overlaps: list[Optional[dict]] = []
-    if overlap_paths:
-        for p in overlap_paths:
-            if not p.is_file():
-                raise FileNotFoundError(f"Overlap JSON not found: {p}")
-            overlaps.append(json.loads(p.read_text(encoding="utf-8")))
-    else:
-        overlaps = [None] * len(evals)
 
-    modes = {str(ev.get("mode", "")) for ev in evals}
-    if len(modes) != 1:
-        raise ValueError(f"All repeated evals must share the same mode; got {sorted(modes)}")
-    mode = next(iter(modes))
-
-    k = len(evals)
-    verdict_counts: dict[str, int] = {}
-    exit_codes: list[int] = []
-    for ev in evals:
-        v = str(ev.get("verdict", "INCONCLUSIVE"))
-        verdict_counts[v] = verdict_counts.get(v, 0) + 1
-        exit_codes.append(int(ev.get("exit_code", EXIT_INCONCLUSIVE)))
-
-    missing_core = any(
-        "welch_dudect" not in ev
-        or "heldout_classification" not in ev
-        or "permutation_baseline" not in ev
-        or "distribution_diagnostics" not in ev
+def _resolve_isolated_verdict(evals: list[dict]) -> tuple[str, int]:
+    if any(int(ev.get("exit_code", 2)) == EXIT_VIOLATION for ev in evals):
+        return "LEAKAGE_DETECTED", EXIT_VIOLATION
+    if all(
+        ev.get("verdict") == "ISOLATION_VERIFIED"
+        and int(ev.get("exit_code", 2)) == EXIT_PASS
         for ev in evals
-    )
-    if any(ec == EXIT_INCONCLUSIVE for ec in exit_codes) or missing_core:
-        cons_verdict = "INCONCLUSIVE"
-        cons_exit = EXIT_INCONCLUSIVE
-    elif mode == "unisolated":
-        if all(ev.get("verdict") == "POSITIVE_CONTROL_CONFIRMED" and int(ev.get("exit_code", 2)) == EXIT_PASS for ev in evals):
-            cons_verdict = "POSITIVE_CONTROL_CONFIRMED"
-            cons_exit = EXIT_PASS
-        else:
-            cons_verdict = "INCONCLUSIVE_NO_SIGNAL_R2"
-            cons_exit = EXIT_INCONCLUSIVE
-    else:
-        if any(int(ev.get("exit_code", 2)) == EXIT_VIOLATION for ev in evals):
-            cons_verdict = "LEAKAGE_DETECTED"
-            cons_exit = EXIT_VIOLATION
-        elif all(ev.get("verdict") == "ISOLATION_VERIFIED" and int(ev.get("exit_code", 2)) == EXIT_PASS for ev in evals):
-            cons_verdict = "ISOLATION_VERIFIED"
-            cons_exit = EXIT_PASS
-        else:
-            cons_verdict = "INCONCLUSIVE"
-            cons_exit = EXIT_INCONCLUSIVE
+    ):
+        return "ISOLATION_VERIFIED", EXIT_PASS
+    return "INCONCLUSIVE", EXIT_INCONCLUSIVE
 
+
+def _resolve_consensus_verdict(
+    mode: str,
+    evals: list[dict],
+    exit_codes: list[int],
+    missing_core: bool,
+) -> tuple[str, int]:
+    if missing_core or any(ec == EXIT_INCONCLUSIVE for ec in exit_codes):
+        return "INCONCLUSIVE", EXIT_INCONCLUSIVE
+    if mode == "unisolated":
+        ok = all(
+            ev.get("verdict") == "POSITIVE_CONTROL_CONFIRMED"
+            and int(ev.get("exit_code", 2)) == EXIT_PASS
+            for ev in evals
+        )
+        return ("POSITIVE_CONTROL_CONFIRMED", EXIT_PASS) if ok else ("INCONCLUSIVE_NO_SIGNAL_R2", EXIT_INCONCLUSIVE)
+    return _resolve_isolated_verdict(evals)
+
+
+def _build_incomplete_eval_consensus(
+    mode: str,
+    eval_paths: list[pathlib.Path],
+    evals: list[dict],
+    cons_verdict: str,
+    cons_exit: int,
+    verdict_counts: dict[str, int],
+) -> tuple[dict, list[dict]]:
+    k = len(evals)
     agree_count = verdict_counts.get(cons_verdict, 0)
-    agreement_label = f"{agree_count}/{k}"
-    unanimous = agree_count == k
+    per_repeat_min = [
+        {
+            "repeat_id": p.parent.name,
+            "eval_path": str(p),
+            "verdict": str(ev.get("verdict", "INCONCLUSIVE")),
+            "exit_code": int(ev.get("exit_code", EXIT_INCONCLUSIVE)),
+        }
+        for p, ev in zip(eval_paths, evals)
+    ]
+    return {
+        "schema_version": 2,
+        "mode": mode,
+        "scientific_stack": scientific_stack_versions(),
+        "verdict": cons_verdict,
+        "exit_code": cons_exit,
+        "reason": "One or more repeat evaluations failed or lacked statistical metrics.",
+        "consensus": {
+            "repeats": k,
+            "verdict_counts": verdict_counts,
+            "unanimous": agree_count == k,
+            "agreement_count": agree_count,
+            "agreement_label": f"{agree_count}/{k}",
+            "consensus_verdict": cons_verdict,
+            "representative_repeat": eval_paths[0].parent.name,
+            "representative_eval_path": str(eval_paths[0]),
+            "total_samples_across_repeats": sum(
+                int(ev.get("sample_counts", {}).get("total", 0)) for ev in evals
+            ),
+            "metrics": {},
+            "per_repeat": per_repeat_min,
+        },
+    }, per_repeat_min
 
-    if missing_core:
-        per_repeat_min = [
-            {
-                "repeat_id": p.parent.name,
-                "eval_path": str(p),
-                "verdict": str(ev.get("verdict", "INCONCLUSIVE")),
-                "exit_code": int(ev.get("exit_code", EXIT_INCONCLUSIVE)),
-            }
-            for p, ev in zip(eval_paths, evals)
-        ]
-        return {
-            "schema_version": 2,
-            "mode": mode,
-            "scientific_stack": scientific_stack_versions(),
-            "verdict": cons_verdict,
-            "exit_code": cons_exit,
-            "reason": "One or more repeat evaluations failed or lacked statistical metrics.",
-            "consensus": {
-                "repeats": k,
-                "verdict_counts": verdict_counts,
-                "unanimous": unanimous,
-                "agreement_count": agree_count,
-                "agreement_label": agreement_label,
-                "consensus_verdict": cons_verdict,
-                "representative_repeat": eval_paths[0].parent.name,
-                "representative_eval_path": str(eval_paths[0]),
-                "total_samples_across_repeats": sum(
-                    int(ev.get("sample_counts", {}).get("total", 0)) for ev in evals
-                ),
-                "metrics": {},
-                "per_repeat": per_repeat_min,
-            },
-        }, per_repeat_min
 
+def _extract_eval_raw_series(evals: list[dict]) -> tuple[dict[str, list[float]], dict]:
     raw_series: dict[str, list[float]] = {
         "max_abs_welch_t": [float(ev["welch_dudect"]["max_abs_welch_t"]) for ev in evals],
         "raw_welch_t": [float(ev["welch_dudect"]["raw_welch_t"]) for ev in evals],
@@ -1637,9 +1637,16 @@ def aggregate_eval_reports(
     if vet_ts:
         raw_series["victim_equal_time_max_t"] = vet_ts
 
-    metrics = {name: _summarize_numeric_series(vals) for name, vals in raw_series.items()}
+    vet_info = {
+        "vet_ts": vet_ts,
+        "vet_c0_ns": vet_c0_ns,
+        "vet_c1_ns": vet_c1_ns,
+        "vet_passed_flags": vet_passed_flags,
+    }
+    return raw_series, vet_info
 
-    # Build consensus dudect sweep curve grouped by percentile across repeats.
+
+def _build_consensus_welch_curve(evals: list[dict]) -> list[dict]:
     curve_by_pct: dict[float, list[dict]] = {}
     for ev in evals:
         for pt in ev["welch_dudect"].get("curve", []):
@@ -1663,51 +1670,59 @@ def aggregate_eval_reports(
                 "max_abs_welch_t": round(float(max(abs_ts)), 6),
             }
         )
+    return consensus_curve
 
-    t_vals = raw_series["max_abs_welch_t"]
-    med_t = metrics["max_abs_welch_t"]["median"]
-    rep_idx = min(range(k), key=lambda idx: abs(t_vals[idx] - med_t))
-    rep_path = eval_paths[rep_idx]
-    rep_eval = evals[rep_idx]
 
-    def _med_class_block(cls_key: str) -> dict:
-        return {
-            "n": int(round(float(np.median([float(ev["distribution_diagnostics"][cls_key]["n"]) for ev in evals])))),
-            "mean": round(float(np.median([float(ev["distribution_diagnostics"][cls_key]["mean"]) for ev in evals])), 6),
-            "std": round(float(np.median([float(ev["distribution_diagnostics"][cls_key]["std"]) for ev in evals])), 6),
-            "median": round(float(np.median([float(ev["distribution_diagnostics"][cls_key]["median"]) for ev in evals])), 6),
-            "q25": round(float(np.median([float(ev["distribution_diagnostics"][cls_key]["q25"]) for ev in evals])), 6),
-            "q75": round(float(np.median([float(ev["distribution_diagnostics"][cls_key]["q75"]) for ev in evals])), 6),
-            "iqr": round(float(np.median([float(ev["distribution_diagnostics"][cls_key]["iqr"]) for ev in evals])), 6),
-            "p95": round(float(np.median([float(ev["distribution_diagnostics"][cls_key]["p95"]) for ev in evals])), 6),
-        }
+def _median_class_diagnostics(evals: list[dict], cls_key: str) -> dict:
+    return {
+        "n": int(round(float(np.median([float(ev["distribution_diagnostics"][cls_key]["n"]) for ev in evals])))),
+        "mean": round(float(np.median([float(ev["distribution_diagnostics"][cls_key]["mean"]) for ev in evals])), 6),
+        "std": round(float(np.median([float(ev["distribution_diagnostics"][cls_key]["std"]) for ev in evals])), 6),
+        "median": round(float(np.median([float(ev["distribution_diagnostics"][cls_key]["median"]) for ev in evals])), 6),
+        "q25": round(float(np.median([float(ev["distribution_diagnostics"][cls_key]["q25"]) for ev in evals])), 6),
+        "q75": round(float(np.median([float(ev["distribution_diagnostics"][cls_key]["q75"]) for ev in evals])), 6),
+        "iqr": round(float(np.median([float(ev["distribution_diagnostics"][cls_key]["iqr"]) for ev in evals])), 6),
+        "p95": round(float(np.median([float(ev["distribution_diagnostics"][cls_key]["p95"]) for ev in evals])), 6),
+    }
 
+
+def _build_consensus_alignment(
+    rep_eval: dict,
+    evals: list[dict],
+    metrics: dict,
+    vet_info: dict,
+) -> dict:
     rep_align = dict(rep_eval.get("alignment_diagnostics", {}))
-    align_out: dict = {}
-    if rep_align:
-        for key in ("join_mode", "window_agg", "guard_frac"):
-            if key in rep_align:
-                align_out[key] = rep_align[key]
-        for key in ("total_victim_trials", "matched_trials", "dropped_trials"):
-            vals = [float(ev.get("alignment_diagnostics", {}).get(key, 0)) for ev in evals if key in ev.get("alignment_diagnostics", {})]
-            if vals:
-                align_out[key] = int(round(float(np.median(vals))))
-        probe_vals = [
-            float(ev["alignment_diagnostics"]["mean_probes_per_trial"])
-            for ev in evals
-            if "mean_probes_per_trial" in ev.get("alignment_diagnostics", {})
-        ]
-        if probe_vals:
-            align_out["mean_probes_per_trial"] = round(float(np.median(probe_vals)), 3)
-        if vet_ts:
-            align_out["victim_equal_time_check"] = {
-                "checked": True,
-                "class0_median_ns": round(float(np.median(vet_c0_ns)), 2),
-                "class1_median_ns": round(float(np.median(vet_c1_ns)), 2),
-                "max_abs_welch_t": metrics["victim_equal_time_max_t"]["median"],
-                "equal_time_passed": all(vet_passed_flags),
-            }
+    if not rep_align:
+        return {}
+    align_out: dict = {k: rep_align[k] for k in ("join_mode", "window_agg", "guard_frac") if k in rep_align}
+    for key in ("total_victim_trials", "matched_trials", "dropped_trials"):
+        vals = [float(ev.get("alignment_diagnostics", {}).get(key, 0)) for ev in evals if key in ev.get("alignment_diagnostics", {})]
+        if vals:
+            align_out[key] = int(round(float(np.median(vals))))
+    probe_vals = [
+        float(ev["alignment_diagnostics"]["mean_probes_per_trial"])
+        for ev in evals
+        if "mean_probes_per_trial" in ev.get("alignment_diagnostics", {})
+    ]
+    if probe_vals:
+        align_out["mean_probes_per_trial"] = round(float(np.median(probe_vals)), 3)
+    if vet_info["vet_ts"]:
+        align_out["victim_equal_time_check"] = {
+            "checked": True,
+            "class0_median_ns": round(float(np.median(vet_info["vet_c0_ns"])), 2),
+            "class1_median_ns": round(float(np.median(vet_info["vet_c1_ns"])), 2),
+            "max_abs_welch_t": metrics["victim_equal_time_max_t"]["median"],
+            "equal_time_passed": all(vet_info["vet_passed_flags"]),
+        }
+    return align_out
 
+
+def _build_eval_per_repeat_rows(
+    eval_paths: list[pathlib.Path],
+    evals: list[dict],
+    overlaps: list[Optional[dict]],
+) -> list[dict]:
     per_repeat: list[dict] = []
     for p, ev, ov in zip(eval_paths, evals, overlaps):
         vet_r = ev.get("alignment_diagnostics", {}).get("victim_equal_time_check", {})
@@ -1739,6 +1754,66 @@ def aggregate_eval_reports(
             row["runnable_preemptions_to_idle"] = ov.get("case_d", {}).get("runnable_preemptions_to_idle", "")
             row["median_slice_ms"] = ov.get("cadence", {}).get("median_slice_ms", "")
         per_repeat.append(row)
+    return per_repeat
+
+
+def aggregate_eval_reports(
+    eval_paths: list[pathlib.Path],
+    overlap_paths: Optional[list[pathlib.Path]] = None,
+) -> tuple[dict, list[dict]]:
+    """Aggregate K repeat eval.json (+ optional overlap_report.json) into a consensus report."""
+    if not eval_paths:
+        raise ValueError("At least one eval.json path is required.")
+    if overlap_paths and len(overlap_paths) != len(eval_paths):
+        raise ValueError(
+            f"Number of --overlap files ({len(overlap_paths)}) must match --eval files ({len(eval_paths)})."
+        )
+
+    evals = _load_json_report_list(eval_paths, "Eval JSON")
+    overlaps: list[Optional[dict]] = (
+        list(_load_json_report_list(overlap_paths, "Overlap JSON"))
+        if overlap_paths
+        else [None] * len(evals)
+    )
+
+    modes = {str(ev.get("mode", "")) for ev in evals}
+    if len(modes) != 1:
+        raise ValueError(f"All repeated evals must share the same mode; got {sorted(modes)}")
+    mode = next(iter(modes))
+
+    k = len(evals)
+    verdict_counts: dict[str, int] = {}
+    exit_codes: list[int] = []
+    for ev in evals:
+        v = str(ev.get("verdict", "INCONCLUSIVE"))
+        verdict_counts[v] = verdict_counts.get(v, 0) + 1
+        exit_codes.append(int(ev.get("exit_code", EXIT_INCONCLUSIVE)))
+
+    core_keys = ("welch_dudect", "heldout_classification", "permutation_baseline", "distribution_diagnostics")
+    missing_core = any(any(key not in ev for key in core_keys) for ev in evals)
+    cons_verdict, cons_exit = _resolve_consensus_verdict(mode, evals, exit_codes, missing_core)
+
+    if missing_core:
+        return _build_incomplete_eval_consensus(
+            mode, eval_paths, evals, cons_verdict, cons_exit, verdict_counts
+        )
+
+    agree_count = verdict_counts.get(cons_verdict, 0)
+    agreement_label = f"{agree_count}/{k}"
+    unanimous = agree_count == k
+
+    raw_series, vet_info = _extract_eval_raw_series(evals)
+    metrics = {name: _summarize_numeric_series(vals) for name, vals in raw_series.items()}
+    consensus_curve = _build_consensus_welch_curve(evals)
+
+    t_vals = raw_series["max_abs_welch_t"]
+    med_t = metrics["max_abs_welch_t"]["median"]
+    rep_idx = min(range(k), key=lambda idx: abs(t_vals[idx] - med_t))
+    rep_path = eval_paths[rep_idx]
+    rep_eval = evals[rep_idx]
+
+    align_out = _build_consensus_alignment(rep_eval, evals, metrics, vet_info)
+    per_repeat = _build_eval_per_repeat_rows(eval_paths, evals, overlaps)
 
     signed_med = float(np.median([float(ev["welch_dudect"]["signed_max_welch_t"]) for ev in evals]))
     best_pct_med = float(np.median([float(ev["welch_dudect"]["best_crop_percentile"]) for ev in evals]))
@@ -1793,8 +1868,8 @@ def aggregate_eval_reports(
             "mi_corrected_bits": metrics["mi_corrected_bits"]["median"],
         },
         "distribution_diagnostics": {
-            "class0": _med_class_block("class0"),
-            "class1": _med_class_block("class1"),
+            "class0": _median_class_diagnostics(evals, "class0"),
+            "class1": _median_class_diagnostics(evals, "class1"),
             "median_shift": metrics["median_shift"]["median"],
             "cohens_d": metrics["cohens_d"]["median"],
             "welch_df": round(metrics["welch_df"]["median"], 3),
@@ -1856,7 +1931,7 @@ def render_consensus_welch_plot(plot_path: pathlib.Path, consensus_eval: dict) -
         ax.set_ylim(0.0, max(peak_y * 2.5, 10.0))
     else:
         ax.set_ylim(0.0, max(peak_y * 1.18, WELCH_THRESHOLD * 1.35))
-    ax.set_xlabel("Upper-Tail Crop Percentile (%)")
+    ax.set_xlabel(XLABEL_CROP_PERCENTILE)
     ax.set_ylabel("|Welch's t|")
     ax.set_title(
         f"dudect Welch's |t| Consensus ({consensus_eval['mode']}, {agree}) — med {t_med:.2f} [{t_min:.2f}–{t_max:.2f}]"
@@ -1893,26 +1968,9 @@ def run_aggregate_evals(
     return int(consensus_eval["exit_code"])
 
 
-def aggregate_calibration_reports(cal_paths: list[pathlib.Path]) -> dict:
-    """Aggregate K repeat calibration_summary.json outputs into a consensus ALU1 knee report."""
-    if not cal_paths:
-        raise ValueError("At least one calibration_summary.json path is required.")
-
-    cals: list[dict] = []
-    for p in cal_paths:
-        if not p.is_file():
-            raise FileNotFoundError(f"Calibration summary JSON not found: {p}")
-        cals.append(json.loads(p.read_text(encoding="utf-8")))
-
-    k = len(cals)
-    by_n: dict[int, list[dict]] = {}
-    for cal in cals:
-        for pt in cal.get("points", []):
-            by_n.setdefault(int(pt["n_muls"]), []).append(pt)
-
-    if not by_n:
-        raise ValueError("Calibration reports contain no N points.")
-
+def _build_calibration_consensus_points(
+    by_n: dict[int, list[dict]],
+) -> tuple[list[dict], Optional[int], float]:
     points: list[dict] = []
     prev_n: Optional[int] = None
     prev_med: Optional[float] = None
@@ -1950,7 +2008,13 @@ def aggregate_calibration_reports(cal_paths: list[pathlib.Path]) -> dict:
         )
         prev_n = n_val
         prev_med = med
+    return points, knee_n, best_jump
 
+
+def _collect_calibration_repeat_summary(
+    cal_paths: list[pathlib.Path],
+    cals: list[dict],
+) -> tuple[dict[str, int], list[float], list[dict], bool]:
     knee_counts: dict[str, int] = {}
     jumps: list[float] = []
     per_repeat: list[dict] = []
@@ -1972,6 +2036,27 @@ def aggregate_calibration_reports(cal_paths: list[pathlib.Path]) -> dict:
                 "expected_zen3_knee_match": z_ok,
             }
         )
+    return knee_counts, jumps, per_repeat, all_zen3_match
+
+
+def aggregate_calibration_reports(cal_paths: list[pathlib.Path]) -> dict:
+    """Aggregate K repeat calibration_summary.json outputs into a consensus ALU1 knee report."""
+    if not cal_paths:
+        raise ValueError("At least one calibration_summary.json path is required.")
+
+    cals = _load_json_report_list(cal_paths, "Calibration summary JSON")
+
+    k = len(cals)
+    by_n: dict[int, list[dict]] = {}
+    for cal in cals:
+        for pt in cal.get("points", []):
+            by_n.setdefault(int(pt["n_muls"]), []).append(pt)
+
+    if not by_n:
+        raise ValueError("Calibration reports contain no N points.")
+
+    points, knee_n, best_jump = _build_calibration_consensus_points(by_n)
+    knee_counts, jumps, per_repeat, all_zen3_match = _collect_calibration_repeat_summary(cal_paths, cals)
 
     agree_count = knee_counts.get(str(knee_n), 0)
     agreement_label = f"{agree_count}/{k}"
@@ -2024,6 +2109,54 @@ def run_aggregate_calibrations(
     return EXIT_PASS
 
 
+def _plot_single_compare_run(
+    ax,
+    idx: int,
+    label: str,
+    eval_data: dict,
+    palette: tuple[str, ...],
+    markers: tuple[str, ...],
+) -> float:
+    curve = eval_data.get("welch_dudect", {}).get("curve", [])
+    if not curve:
+        return 0.0
+    xs = [pt["percentile"] * 100.0 for pt in curve]
+    ys = [pt.get("median_abs_welch_t", abs(pt["welch_t"])) for pt in curve]
+    peak_y = max(ys)
+    max_t = eval_data["welch_dudect"]["max_abs_welch_t"]
+    cons = eval_data.get("consensus")
+    col = palette[idx % len(palette)]
+    if isinstance(cons, dict) and cons.get("repeats", 1) > 1:
+        lbl = f"{label} (med |t|={max_t:.2f}, n={cons['repeats']})"
+    else:
+        lbl = f"{label} (max |t|={max_t:.2f})"
+    ax.plot(
+        xs,
+        ys,
+        marker=markers[idx % len(markers)],
+        markersize=3,
+        linewidth=1.8,
+        color=col,
+        label=lbl,
+    )
+    if all("min_abs_welch_t" in pt and "max_abs_welch_t" in pt for pt in curve):
+        mins = [float(pt["min_abs_welch_t"]) for pt in curve]
+        maxs = [float(pt["max_abs_welch_t"]) for pt in curve]
+        peak_y = max(peak_y, max(maxs, default=0.0))
+        if any(hi > lo for lo, hi in zip(mins, maxs)):
+            ax.fill_between(xs, mins, maxs, color=col, alpha=0.14)
+    return peak_y
+
+
+def _apply_welch_y_scale(ax, peak_y: float) -> None:
+    if peak_y > 50.0 and hasattr(ax, "set_yscale"):
+        ax.set_yscale("symlog", linthresh=5.0)
+        if hasattr(ax, "set_ylim"):
+            ax.set_ylim(0.0, max(peak_y * 2.5, 10.0))
+    elif hasattr(ax, "set_ylim"):
+        ax.set_ylim(0.0, max(peak_y * 1.25, 6.0))
+
+
 def render_compare_runs_plot(plot_path: pathlib.Path, runs: list[tuple[str, dict]]) -> None:
     """Render overlaid multi-run dudect Welch's |t| curves."""
     import matplotlib
@@ -2037,42 +2170,10 @@ def render_compare_runs_plot(plot_path: pathlib.Path, runs: list[tuple[str, dict
     fig, ax = plt.subplots(figsize=(9.2, 5.4))
     peak_y = 0.0
     for idx, (label, eval_data) in enumerate(runs):
-        curve = eval_data.get("welch_dudect", {}).get("curve", [])
-        if not curve:
-            continue
-        xs = [pt["percentile"] * 100.0 for pt in curve]
-        ys = [pt.get("median_abs_welch_t", abs(pt["welch_t"])) for pt in curve]
-        peak_y = max(peak_y, max(ys))
-        max_t = eval_data["welch_dudect"]["max_abs_welch_t"]
-        cons = eval_data.get("consensus")
-        col = palette[idx % len(palette)]
-        if isinstance(cons, dict) and cons.get("repeats", 1) > 1:
-            lbl = f"{label} (med |t|={max_t:.2f}, n={cons['repeats']})"
-        else:
-            lbl = f"{label} (max |t|={max_t:.2f})"
-        ax.plot(
-            xs,
-            ys,
-            marker=markers[idx % len(markers)],
-            markersize=3,
-            linewidth=1.8,
-            color=col,
-            label=lbl,
-        )
-        if all("min_abs_welch_t" in pt and "max_abs_welch_t" in pt for pt in curve):
-            mins = [float(pt["min_abs_welch_t"]) for pt in curve]
-            maxs = [float(pt["max_abs_welch_t"]) for pt in curve]
-            peak_y = max(peak_y, max(maxs, default=0.0))
-            if any(hi > lo for lo, hi in zip(mins, maxs)):
-                ax.fill_between(xs, mins, maxs, color=col, alpha=0.14)
+        peak_y = max(peak_y, _plot_single_compare_run(ax, idx, label, eval_data, palette, markers))
     ax.axhline(WELCH_THRESHOLD, color="#111827", linestyle="--", linewidth=1.3, label="dudect Threshold |t| = 4.5")
-    if peak_y > 50.0 and hasattr(ax, "set_yscale"):
-        ax.set_yscale("symlog", linthresh=5.0)
-        if hasattr(ax, "set_ylim"):
-            ax.set_ylim(0.0, max(peak_y * 2.5, 10.0))
-    elif hasattr(ax, "set_ylim"):
-        ax.set_ylim(0.0, max(peak_y * 1.25, 6.0))
-    ax.set_xlabel("Upper-Tail Crop Percentile (%)")
+    _apply_welch_y_scale(ax, peak_y)
+    ax.set_xlabel(XLABEL_CROP_PERCENTILE)
     ax.set_ylabel("|Welch's t|")
     ax.set_title("dudect Welch's |t| Comparison Across Experimental Regimes")
     ax.legend(fontsize=7.8, ncol=2, loc="upper center", bbox_to_anchor=(0.5, -0.15), frameon=True)
@@ -2307,106 +2408,90 @@ def build_arg_parser() -> argparse.ArgumentParser:
     return p
 
 
-def main(argv: Optional[list[str]] = None) -> int:
-    args = build_arg_parser().parse_args(argv)
-    if args.cmd == "inspect-csv":
-        try:
-            return run_inspect_csv(pathlib.Path(args.csv))
-        except (ValueError, lzma.LZMAError, OSError) as exc:
-            print(f"ERROR: {exc}", file=sys.stderr)
-            return EXIT_INCONCLUSIVE
+def _cmd_inspect_csv(args: argparse.Namespace) -> int:
+    return run_inspect_csv(_resolve_safe_path(args.csv))
 
-    if args.cmd == "aggregate-evals":
-        try:
-            return run_aggregate_evals(
-                [pathlib.Path(p) for p in args.eval],
-                overlap_paths=[pathlib.Path(p) for p in args.overlap] if args.overlap else None,
-                out_json=pathlib.Path(args.out_json) if args.out_json else None,
-                out_repeats_csv=pathlib.Path(args.out_repeats_csv) if args.out_repeats_csv else None,
-                plot_path=pathlib.Path(args.plot) if args.plot else None,
-            )
-        except (FileNotFoundError, ValueError, KeyError, json.JSONDecodeError) as exc:
-            print(f"ERROR: {exc}", file=sys.stderr)
-            return EXIT_INCONCLUSIVE
 
-    if args.cmd == "aggregate-calibrations":
-        try:
-            return run_aggregate_calibrations(
-                [pathlib.Path(p) for p in args.cal_json],
-                out_json=pathlib.Path(args.out_json) if args.out_json else None,
-                out_csv=pathlib.Path(args.out_csv) if args.out_csv else None,
-                plot_path=pathlib.Path(args.plot) if args.plot else None,
-            )
-        except (FileNotFoundError, ValueError, KeyError, json.JSONDecodeError) as exc:
-            print(f"ERROR: {exc}", file=sys.stderr)
-            return EXIT_INCONCLUSIVE
+def _cmd_aggregate_evals(args: argparse.Namespace) -> int:
+    return run_aggregate_evals(
+        [_resolve_safe_path(p) for p in args.eval],
+        overlap_paths=[_resolve_safe_path(p) for p in args.overlap] if args.overlap else None,
+        out_json=_resolve_opt_path(args.out_json),
+        out_repeats_csv=_resolve_opt_path(args.out_repeats_csv),
+        plot_path=_resolve_opt_path(args.plot),
+    )
 
-    if args.cmd == "compare-runs":
-        try:
-            return run_compare_runs(
-                args.run,
-                args.overlap,
-                out_csv=pathlib.Path(args.out_csv) if args.out_csv else None,
-                out_md=pathlib.Path(args.out_md) if args.out_md else None,
-                plot_path=pathlib.Path(args.plot) if args.plot else None,
-                out_full_csv=pathlib.Path(args.out_full_csv) if args.out_full_csv else None,
-            )
-        except (ValueError, KeyError, json.JSONDecodeError) as exc:
-            print(f"ERROR: {exc}", file=sys.stderr)
-            return EXIT_INCONCLUSIVE
 
-    if args.cmd == "calibrate-summary":
-        return run_calibrate_summary(
-            pathlib.Path(args.calibrate_csv),
-            out_json=pathlib.Path(args.out_json) if args.out_json else None,
-            out_csv=pathlib.Path(args.out_csv) if args.out_csv else None,
-            plot_path=pathlib.Path(args.plot) if args.plot else None,
-        )
+def _cmd_aggregate_calibrations(args: argparse.Namespace) -> int:
+    return run_aggregate_calibrations(
+        [_resolve_safe_path(p) for p in args.cal_json],
+        out_json=_resolve_opt_path(args.out_json),
+        out_csv=_resolve_opt_path(args.out_csv),
+        plot_path=_resolve_opt_path(args.plot),
+    )
 
-    if args.cmd == "meta-summary":
-        try:
-            return run_meta_summary(
-                pathlib.Path(args.secondary_dir),
-                pathlib.Path(args.out_csv),
-                pathlib.Path(args.plot) if args.plot else None,
-            )
-        except (FileNotFoundError, ValueError, json.JSONDecodeError) as exc:
-            print(f"ERROR: {exc}", file=sys.stderr)
-            return EXIT_INCONCLUSIVE
 
-    if args.cmd == "overhead-summary":
-        return run_overhead_summary(
-            pathlib.Path(args.perf_csv),
-            pathlib.Path(args.out_csv),
-            n_cpus=args.n_cpus,
-            plot_path=pathlib.Path(args.plot) if args.plot else None,
-        )
+def _cmd_compare_runs(args: argparse.Namespace) -> int:
+    return run_compare_runs(
+        args.run,
+        args.overlap,
+        out_csv=_resolve_opt_path(args.out_csv),
+        out_md=_resolve_opt_path(args.out_md),
+        plot_path=_resolve_opt_path(args.plot),
+        out_full_csv=_resolve_opt_path(args.out_full_csv),
+    )
 
-    samples_path = pathlib.Path(args.samples_csv)
-    labels_path = pathlib.Path(args.labels_csv) if args.labels_csv else None
+
+def _cmd_calibrate_summary(args: argparse.Namespace) -> int:
+    return run_calibrate_summary(
+        _resolve_safe_path(args.calibrate_csv),
+        out_json=_resolve_opt_path(args.out_json),
+        out_csv=_resolve_opt_path(args.out_csv),
+        plot_path=_resolve_opt_path(args.plot),
+    )
+
+
+def _cmd_meta_summary(args: argparse.Namespace) -> int:
+    return run_meta_summary(
+        _resolve_safe_path(args.secondary_dir),
+        _resolve_safe_path(args.out_csv),
+        _resolve_opt_path(args.plot),
+    )
+
+
+def _cmd_overhead_summary(args: argparse.Namespace) -> int:
+    return run_overhead_summary(
+        _resolve_safe_path(args.perf_csv),
+        _resolve_safe_path(args.out_csv),
+        n_cpus=args.n_cpus,
+        plot_path=_resolve_opt_path(args.plot),
+    )
+
+
+def _cmd_analyze_run(args: argparse.Namespace) -> int:
+    samples_path = _resolve_safe_path(args.samples_csv)
+    labels_path = _resolve_opt_path(args.labels_csv)
+    out_json_path = _resolve_opt_path(args.out_json)
+    plot_path = _resolve_opt_path(args.plot)
     if not samples_path.exists() or (labels_path is not None and not labels_path.exists()):
         print("ERROR: Input CSV not found.", file=sys.stderr)
         return EXIT_INCONCLUSIVE
 
-    try:
-        x_vals, y_vals, align_diag = load_run_samples_with_diagnostics(
-            samples_path,
-            labels_path,
-            guard_frac=args.guard_frac,
-            max_rows_per_class=args.max_rows_per_class,
-            window_agg=args.window_agg,
-        )
-        result = analyze_binary_leakage(
-            x_vals,
-            y_vals,
-            mode=args.mode,
-            permutations=args.permutations,
-            num_thresholds=args.num_thresholds,
-            seed=args.seed,
-        )
-    except (ValueError, RuntimeError) as exc:
-        print(f"ERROR: {exc}", file=sys.stderr)
-        return EXIT_INCONCLUSIVE
+    x_vals, y_vals, align_diag = load_run_samples_with_diagnostics(
+        samples_path,
+        labels_path,
+        guard_frac=args.guard_frac,
+        max_rows_per_class=args.max_rows_per_class,
+        window_agg=args.window_agg,
+    )
+    result = analyze_binary_leakage(
+        x_vals,
+        y_vals,
+        mode=args.mode,
+        permutations=args.permutations,
+        num_thresholds=args.num_thresholds,
+        seed=args.seed,
+    )
     result["alignment_diagnostics"] = align_diag
     vet = align_diag.get("victim_equal_time_check")
     if (
@@ -2420,17 +2505,38 @@ def main(argv: Optional[list[str]] = None) -> int:
         result["reason"] = (
             f"Victim equal-time audit failed (max |t|={vet['max_abs_welch_t']} > {WELCH_THRESHOLD})."
         )
-    if args.out_json:
-        out_p = pathlib.Path(args.out_json)
-        out_p.parent.mkdir(parents=True, exist_ok=True)
-        out_p.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
+    if out_json_path is not None:
+        out_json_path.parent.mkdir(parents=True, exist_ok=True)
+        out_json_path.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
     else:
         print(json.dumps(result, indent=2))
 
-    if args.plot and result["exit_code"] != EXIT_INCONCLUSIVE:
-        render_welch_curve_plot(pathlib.Path(args.plot), result)
+    if plot_path is not None and result["exit_code"] != EXIT_INCONCLUSIVE:
+        render_welch_curve_plot(plot_path, result)
 
     return int(result["exit_code"])
+
+
+_CLI_DISPATCH = {
+    "inspect-csv": _cmd_inspect_csv,
+    "aggregate-evals": _cmd_aggregate_evals,
+    "aggregate-calibrations": _cmd_aggregate_calibrations,
+    "compare-runs": _cmd_compare_runs,
+    "calibrate-summary": _cmd_calibrate_summary,
+    "meta-summary": _cmd_meta_summary,
+    "overhead-summary": _cmd_overhead_summary,
+    "analyze-run": _cmd_analyze_run,
+}
+
+
+def main(argv: Optional[list[str]] = None) -> int:
+    args = build_arg_parser().parse_args(argv)
+    handler = _CLI_DISPATCH[args.cmd]
+    try:
+        return handler(args)
+    except (FileNotFoundError, ValueError, KeyError, RuntimeError, lzma.LZMAError, OSError) as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return EXIT_INCONCLUSIVE
 
 
 if __name__ == "__main__":

@@ -736,6 +736,12 @@ class TestTraceOverlapVerifier(unittest.TestCase):
                 0,
             )
 
+    def test_cli_rejects_paths_outside_allowed_roots(self) -> None:
+        with self.assertRaises(ValueError):
+            tov._resolve_safe_path("/etc/hosts")
+        self.assertEqual(tov.main(["--trace", "/etc/hosts", "--victim-pids", "1", "--observer-pids", "2"]), 2)
+        self.assertEqual(tov.main(["--aggregate", "/etc/hosts"]), 2)
+
 
 if __name__ == "__main__":
     unittest.main()

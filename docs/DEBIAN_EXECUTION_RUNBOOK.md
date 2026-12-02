@@ -7,6 +7,33 @@ This runbook documents the ordered execution sequence for native and KVM/QEMU me
 
 ---
 
+## Two-Host Automated Workflow (`run_full_suite.sh` + `render_graphics.sh`)
+
+After completing the host bootstrap and `CONFIG_SCHED_CORE=y` kernel steps below (Steps 1–2 of Stage 0), split headless bare-metal data collection from GUI figure rendering cleanly:
+
+1. **On the headless Debian 13 host — capture & analyze only (`B1`–`B8b` × 10 repeats, `B9` × 30 repeats, zero `matplotlib` required):**
+   ```bash
+   # Preview the exact ordered command sequence without executing:
+   ./env/run_full_suite.sh --dry-run
+
+   # Launch the unattended bare-metal captures + statistical synthesis:
+   ./env/run_full_suite.sh
+   # Equivalent Makefile shortcut:
+   make run-suite REPEATS=10
+   ```
+   - Refuses non-Debian/Trixie hosts, authenticates `sudo -v` once with credential keepalive, logs output under `vms/logs/`, and stops active KVM guests on exit or interrupt.
+   - Writes raw captures (`data/raw/local_runs/`) and statistical summaries (`data/processed/`).
+
+2. **On a workstation with a GUI holding the `data/` directory — render all figures & open the HTML report:**
+   ```bash
+   # Refresh overview plots, render all 8 vector infographics (PDF + SVG), and open figures/report_gallery.html:
+   ./env/render_graphics.sh --open
+   # Equivalent Makefile shortcut (renders without launching a browser):
+   make render-graphics
+   ```
+
+---
+
 ## Stage 0: Host Provisioning, Build & Offline Sanity Checks
 
 On a freshly installed headless **Debian 13** host:
@@ -94,7 +121,8 @@ python3 analysis/experiment_runner.py run-experiment \
 # Negative check: --scope thread leaves child CPU 0/KVM at 0x0 -> confirms 10/10 cookie & trace violations
 python3 analysis/experiment_runner.py run-experiment \
   --run-id b5_kvm_h1_scope_thread --regime kvm --topology smt --smp 1 \
-  --policy scope_thread --repeats 10 --window-agg mean --compress-raw --with-trace
+  --policy scope_thread --repeats 10 --window-agg mean --compress-raw \
+  --allow-unequal-victim-time --with-trace
 
 # Primary KVM 1-vCPU PR_SCHED_CORE isolation test (10 repeats; Case D forced-idle)
 python3 analysis/experiment_runner.py run-experiment \
@@ -185,6 +213,43 @@ python3 analysis/infographic_generator.py timeline-comparison \
   --isolated-report data/processed/b6_kvm_smt_distinct/overlap_report.json \
   --out-pdf figures/h1_vs_isolated_timeline.pdf \
   --out-svg docs/figures/h1_vs_isolated_timeline.svg
+
+python3 analysis/infographic_generator.py triangulation-dashboard \
+  --secondary-dir data/raw/secondary \
+  --div-smt-json data/processed/div_smt_welch_t_results.json \
+  --calibration-json data/processed/b1_calibration_n1_30/calibration_summary.json \
+  --full-metrics-csv data/processed/experiment_full_metrics.csv \
+  --perf-summary-csv data/processed/b9_perf_4policy/perf_summary.csv \
+  --out-pdf figures/triangulation_dashboard.pdf \
+  --out-svg docs/figures/triangulation_dashboard.svg
+
+python3 analysis/infographic_generator.py matrix-scorecard \
+  --full-metrics-csv data/processed/experiment_full_metrics.csv \
+  --out-pdf figures/matrix_scorecard.pdf \
+  --out-svg docs/figures/matrix_scorecard.svg
+
+python3 analysis/infographic_generator.py perf-mechanism \
+  --perf-csv data/raw/local_runs/b9_perf_4policy/perf_policies.csv \
+  --perf-summary-csv data/processed/b9_perf_4policy/perf_summary.csv \
+  --out-pdf figures/perf_mechanism.pdf \
+  --out-svg docs/figures/perf_mechanism.svg
+
+python3 analysis/infographic_generator.py repeat-stability \
+  --eval-json "B2 Native Unisolated=data/processed/b2_native_unisolated/eval.json" \
+  --eval-json "B3 Native PR_SCHED_CORE=data/processed/b3_native_distinct/eval.json" \
+  --eval-json "B4 KVM Unisolated=data/processed/b4_kvm_smt_unisolated/eval.json" \
+  --eval-json "B5 KVM H1 (--scope thread)=data/processed/b5_kvm_h1_scope_thread/eval.json" \
+  --eval-json "B6 KVM PR_SCHED_CORE=data/processed/b6_kvm_smt_distinct/eval.json" \
+  --eval-json "B7 KVM 2-vCPU=data/processed/b7_kvm_smt_2vcpu/eval.json" \
+  --eval-json "B8a KVM Same-L3=data/processed/b8a_kvm_same_l3/eval.json" \
+  --eval-json "B8b KVM Cross-CCX=data/processed/b8b_kvm_cross_ccx/eval.json" \
+  --overlap-json "B4 KVM Unisolated=data/processed/b4_kvm_smt_unisolated/overlap_report.json" \
+  --overlap-json "B5 KVM H1 (--scope thread)=data/processed/b5_kvm_h1_scope_thread/overlap_report.json" \
+  --overlap-json "B6 KVM PR_SCHED_CORE=data/processed/b6_kvm_smt_distinct/overlap_report.json" \
+  --overlap-json "B7 KVM 2-vCPU=data/processed/b7_kvm_smt_2vcpu/overlap_report.json" \
+  --calibration-json data/processed/b1_calibration_n1_30/calibration_summary.json \
+  --out-pdf figures/repeat_stability.pdf \
+  --out-svg docs/figures/repeat_stability.svg
 
 DIST_ARGS=()
 for i in $(seq -w 1 10); do

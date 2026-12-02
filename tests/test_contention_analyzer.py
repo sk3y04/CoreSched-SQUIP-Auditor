@@ -1275,6 +1275,12 @@ class TestContentionAnalyzer(unittest.TestCase):
             rc_leak = ca.main(["aggregate-evals", *[arg for p in eval_paths for arg in ("--eval", str(p))]])
             self.assertEqual(rc_leak, 1)
 
+    def test_cli_rejects_paths_outside_allowed_roots(self) -> None:
+        with self.assertRaises(ValueError):
+            ca._resolve_safe_path("/etc/hosts")
+        self.assertEqual(ca.main(["inspect-csv", "--csv", "/etc/hosts"]), 2)
+        self.assertEqual(ca.main(["aggregate-evals", "--eval", "/etc/hosts"]), 2)
+
 
 if __name__ == "__main__":
     unittest.main()

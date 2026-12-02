@@ -21,17 +21,44 @@ import hashlib
 import json
 import lzma
 import math
+import os
 import pathlib
 import re
 import shutil
 import statistics
 import sys
+import tempfile
 from dataclasses import dataclass
 from typing import Iterable, Optional
 
 EXIT_PASS = 0
 EXIT_VIOLATION = 1
 EXIT_INCONCLUSIVE = 2
+
+REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
+
+
+def _resolve_safe_path(raw: str | pathlib.Path) -> pathlib.Path:
+    """Canonicalize a CLI path and confine it to repo, CWD, or system temp roots."""
+    resolved_str = os.path.realpath(os.fspath(raw))
+    for root_dir in (
+        os.path.realpath(os.fspath(REPO_ROOT)),
+        os.path.realpath(os.getcwd()),
+        os.path.realpath(tempfile.gettempdir()),
+    ):
+        prefix = root_dir.rstrip(os.sep) + os.sep
+        if (
+            os.path.commonpath([root_dir, resolved_str]) == root_dir
+            and (resolved_str == root_dir or resolved_str.startswith(prefix))
+        ):
+            resolved = pathlib.Path(resolved_str).resolve()
+            if resolved.is_relative_to(pathlib.Path(root_dir)):
+                return resolved
+    raise ValueError(f"Path outside allowed roots (repo, cwd, tempdir): {raw}")
+
+
+def _resolve_opt_path(raw: Optional[str]) -> Optional[pathlib.Path]:
+    return _resolve_safe_path(raw) if raw else None
 
 _FLAGS_AND_TS_PATTERN = (
     r"(?:"
@@ -1009,67 +1036,88 @@ def build_arg_parser() -> argparse.ArgumentParser:
     return p
 
 
-def main(argv: Optional[list[str]] = None) -> int:
-    args = build_arg_parser().parse_args(argv)
-    if args.aggregate:
-        try:
-            consensus_report = aggregate_overlap_reports([pathlib.Path(p) for p in args.aggregate])
-        except (FileNotFoundError, ValueError, KeyError, json.JSONDecodeError) as exc:
-            print(f"ERROR: {exc}", file=sys.stderr)
-            return EXIT_INCONCLUSIVE
+def _copy_representative_intervals(rep_iv_raw: Optional[str], dst_raw: Optional[str]) -> None:
+    if not dst_raw or not rep_iv_raw:
+        return
+    rep_iv = _resolve_safe_path(rep_iv_raw)
+    dst_iv = _resolve_safe_path(dst_raw)
+    if rep_iv.is_file() and rep_iv.resolve() != dst_iv.resolve():
+        dst_iv.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(rep_iv, dst_iv)
 
-        if args.out_repeats_csv:
-            _write_overlap_repeats_csv(
-                pathlib.Path(args.out_repeats_csv),
-                consensus_report.get("consensus", {}).get("per_repeat", []),
+
+def _run_aggregate_cli(args: argparse.Namespace) -> int:
+    report_paths = [_resolve_safe_path(p) for p in args.aggregate]
+    out_repeats_csv = _resolve_opt_path(args.out_repeats_csv)
+    out_json = _resolve_opt_path(args.report_json)
+    plot_path = _resolve_opt_path(args.plot)
+
+    try:
+        consensus_report = aggregate_overlap_reports(report_paths)
+    except (FileNotFoundError, ValueError, KeyError) as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return EXIT_INCONCLUSIVE
+
+    if out_repeats_csv is not None:
+        _write_overlap_repeats_csv(
+            out_repeats_csv,
+            consensus_report.get("consensus", {}).get("per_repeat", []),
+        )
+
+    rep_iv_raw = consensus_report.get("consensus", {}).get("representative_intervals_csv")
+    _copy_representative_intervals(rep_iv_raw, args.copy_representative_intervals)
+
+    if out_json is not None:
+        out_json.parent.mkdir(parents=True, exist_ok=True)
+        out_json.write_text(json.dumps(consensus_report, indent=2) + "\n", encoding="utf-8")
+    else:
+        print(json.dumps(consensus_report, indent=2))
+
+    if plot_path is not None and consensus_report["exit_code"] != EXIT_INCONCLUSIVE and rep_iv_raw:
+        rep_iv = _resolve_safe_path(rep_iv_raw)
+        if rep_iv.is_file():
+            intervals = _load_intervals_csv_rows(rep_iv)
+            render_overlap_plot(
+                plot_path,
+                intervals,
+                consensus_report,
+                window_ms=args.plot_window_ms,
             )
+    return int(consensus_report["exit_code"])
 
-        rep_iv_raw = consensus_report.get("consensus", {}).get("representative_intervals_csv")
-        if args.copy_representative_intervals and rep_iv_raw:
-            rep_iv = pathlib.Path(rep_iv_raw)
-            dst_iv = pathlib.Path(args.copy_representative_intervals)
-            if rep_iv.is_file() and rep_iv.resolve() != dst_iv.resolve():
-                dst_iv.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copy2(rep_iv, dst_iv)
 
-        if args.report_json:
-            out_json = pathlib.Path(args.report_json)
-            out_json.parent.mkdir(parents=True, exist_ok=True)
-            out_json.write_text(json.dumps(consensus_report, indent=2) + "\n", encoding="utf-8")
-        else:
-            print(json.dumps(consensus_report, indent=2))
-
-        if args.plot and consensus_report["exit_code"] != EXIT_INCONCLUSIVE and rep_iv_raw:
-            rep_iv = pathlib.Path(rep_iv_raw)
-            if rep_iv.is_file():
-                intervals = _load_intervals_csv_rows(rep_iv)
-                render_overlap_plot(
-                    pathlib.Path(args.plot),
-                    intervals,
-                    consensus_report,
-                    window_ms=args.plot_window_ms,
-                )
-        return int(consensus_report["exit_code"])
-
-    if not args.trace:
-        print("ERROR: Specify --trace or --aggregate.", file=sys.stderr)
-        return EXIT_INCONCLUSIVE
-
-    trace_path = pathlib.Path(args.trace)
-    if not trace_path.exists():
-        print(f"ERROR: Trace file not found: {trace_path}", file=sys.stderr)
-        return EXIT_INCONCLUSIVE
-
+def _validate_domain_selectors(args: argparse.Namespace) -> Optional[tuple[set[int], set[int]]]:
     victim_pids = _parse_pid_csv(args.victim_pids)
     observer_pids = _parse_pid_csv(args.observer_pids)
     if not victim_pids and not args.victim_comm_prefix:
         print("ERROR: Specify --victim-pids or --victim-comm-prefix.", file=sys.stderr)
-        return EXIT_INCONCLUSIVE
+        return None
     if not observer_pids and not args.observer_comm_prefix:
         print("ERROR: Specify --observer-pids or --observer-comm-prefix.", file=sys.stderr)
+        return None
+    return victim_pids, observer_pids
+
+
+def _run_single_trace_cli(args: argparse.Namespace) -> int:
+    if not args.trace:
+        print("ERROR: Specify --trace or --aggregate.", file=sys.stderr)
         return EXIT_INCONCLUSIVE
 
-    env_meta = load_env_timing_metadata(pathlib.Path(args.env_audit) if args.env_audit else None)
+    trace_path = _resolve_safe_path(args.trace)
+    env_audit_path = _resolve_opt_path(args.env_audit)
+    intervals_csv_path = _resolve_opt_path(args.intervals_csv)
+    out_json = _resolve_opt_path(args.report_json)
+    plot_path = _resolve_opt_path(args.plot)
+    if not trace_path.exists():
+        print(f"ERROR: Trace file not found: {trace_path}", file=sys.stderr)
+        return EXIT_INCONCLUSIVE
+
+    selectors = _validate_domain_selectors(args)
+    if selectors is None:
+        return EXIT_INCONCLUSIVE
+    victim_pids, observer_pids = selectors
+
+    env_meta = load_env_timing_metadata(env_audit_path)
     tsc_ghz = args.tsc_freq_ghz if args.tsc_freq_ghz is not None else (env_meta.get("tsc_freq_ghz") or 4.0)
     tsc_freq_hz = float(tsc_ghz) * 1_000_000_000.0
     trace_hash = sha256_file(trace_path)
@@ -1100,20 +1148,30 @@ def main(argv: Optional[list[str]] = None) -> int:
         trace_sha256=trace_hash,
     )
 
-    if args.intervals_csv:
-        write_intervals_csv(pathlib.Path(args.intervals_csv), intervals)
+    if intervals_csv_path is not None:
+        write_intervals_csv(intervals_csv_path, intervals)
 
-    if args.report_json:
-        out_json = pathlib.Path(args.report_json)
+    if out_json is not None:
         out_json.parent.mkdir(parents=True, exist_ok=True)
         out_json.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
     else:
         print(json.dumps(report, indent=2))
 
-    if args.plot and report["exit_code"] != EXIT_INCONCLUSIVE:
-        render_overlap_plot(pathlib.Path(args.plot), intervals, report, window_ms=args.plot_window_ms)
+    if plot_path is not None and report["exit_code"] != EXIT_INCONCLUSIVE:
+        render_overlap_plot(plot_path, intervals, report, window_ms=args.plot_window_ms)
 
     return int(report["exit_code"])
+
+
+def main(argv: Optional[list[str]] = None) -> int:
+    args = build_arg_parser().parse_args(argv)
+    try:
+        if args.aggregate:
+            return _run_aggregate_cli(args)
+        return _run_single_trace_cli(args)
+    except ValueError as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return EXIT_INCONCLUSIVE
 
 
 if __name__ == "__main__":

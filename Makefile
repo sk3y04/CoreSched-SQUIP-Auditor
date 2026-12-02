@@ -4,6 +4,8 @@ CFLAGS := -std=gnu11 -O2 -Wall -Wextra -Wpedantic -Wshadow -Wconversion -Werror
 LABCTL := env/labctl.py
 TOPO ?= smt
 SMP ?= 1
+REPEATS ?= 10
+PERF_REPEATS ?= 30
 
 BIN_DIR := bin
 CORESCHED_BIN := $(BIN_DIR)/coresched_ctl
@@ -12,7 +14,7 @@ VICTIM_BIN := $(BIN_DIR)/victim_workload
 PTP_BIN := $(BIN_DIR)/ptp_sync
 ALL_BINS := $(CORESCHED_BIN) $(PROBE_BIN) $(VICTIM_BIN) $(PTP_BIN)
 
-.PHONY: all build check-asm check-sanitizers analyze-secondary help host-setup host-kernel-sched-core preflight vms-build vms-reset vms-start vms-stop vms-status lint test clean
+.PHONY: all build check-asm check-sanitizers analyze-secondary help host-setup host-kernel-sched-core preflight vms-build vms-reset vms-start vms-stop vms-status run-suite render-graphics lint test clean
 .DEFAULT_GOAL := all
 
 all: $(ALL_BINS)
@@ -52,6 +54,8 @@ help:
 	@echo "  make vms-start TOPO=smt SMP=1 [Debian 13.8.0] Start victim & observer VMs"
 	@echo "  make vms-stop                 [Debian 13.8.0] Gracefully shut down VMs and clean stale files"
 	@echo "  make vms-status               [Debian 13.8.0] Show VM status, SSH reachability, and vCPU affinity"
+	@echo "  make run-suite REPEATS=10     [Debian 13.8.0] Headless capture & analysis (B1-B8b x REPEATS, B9 x 30)"
+	@echo "  make render-graphics          Render all summary PDFs, 8 infographics & local HTML gallery from data/"
 
 check-asm: $(PROBE_BIN) $(VICTIM_BIN)
 	$(PYTHON) -m unittest tests.test_squip_binaries.TestSquipBinaries.test_objdump_preserves_exact_alu1_probe_sequence tests.test_squip_binaries.TestSquipBinaries.test_objdump_preserves_victim_workload_chains -v
@@ -104,11 +108,19 @@ vms-stop:
 vms-status:
 	$(PYTHON) $(LABCTL) status
 
+run-suite:
+	./env/run_full_suite.sh --repeats $(REPEATS) --perf-repeats $(PERF_REPEATS)
+
+render-graphics:
+	./env/render_graphics.sh
+
 lint: $(ALL_BINS)
 	bash -n env/bootstrap_host.sh
 	bash -n env/build_sched_core_kernel.sh
+	bash -n env/run_full_suite.sh
+	bash -n env/render_graphics.sh
 	@if command -v shellcheck >/dev/null 2>&1; then \
-		shellcheck env/bootstrap_host.sh env/build_sched_core_kernel.sh; \
+		shellcheck env/bootstrap_host.sh env/build_sched_core_kernel.sh env/run_full_suite.sh env/render_graphics.sh; \
 	else \
 		echo "shellcheck not installed; skipping shellcheck."; \
 	fi
