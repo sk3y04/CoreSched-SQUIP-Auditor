@@ -29,12 +29,14 @@ EOF
 }
 
 is_pos_int() {
-    [[ "$1" =~ ^[1-9][0-9]*$ ]]
+    local value="$1"
+    [[ "$value" =~ ^[1-9][0-9]*$ ]]
 }
 
 require_value_arg() {
     local opt="$1"
-    if [[ "$2" -lt 2 ]]; then
+    local argc="$2"
+    if [[ "$argc" -lt 2 ]]; then
         echo "ERROR: $opt requires an argument." >&2
         exit 2
     fi
@@ -96,9 +98,10 @@ else
 fi
 
 log_banner() {
+    local msg="$1"
     echo ""
     echo "========================================================================"
-    echo "[$(date -u +%Y-%m-%dT%H:%M:%SZ)] $1"
+    echo "[$(date -u +%Y-%m-%dT%H:%M:%SZ)] $msg"
     echo "========================================================================"
 }
 

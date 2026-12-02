@@ -49,6 +49,9 @@ FLAG_OBSERVER = "--observer"
 FLAG_SCOPE = "--scope"
 FLAG_CLASS1_ITERS = "--class1-iters"
 TRACE_CMD_BIN = "trace-cmd"
+TIMER_AUTO = "auto"
+TIMER_RDPRU = "rdpru"
+TIMER_RDTSC = "rdtsc"
 
 
 def load_lab_toml(config_path: pathlib.Path = REPO_ROOT / "env" / "lab.toml") -> dict:
@@ -826,11 +829,22 @@ def _validate_single_experiment_preconditions(
     return victim_cpu, observer_cpu
 
 
+def _normalize_timer_choice(timer: str) -> str:
+    if timer == TIMER_AUTO:
+        return TIMER_AUTO
+    if timer == TIMER_RDPRU:
+        return TIMER_RDPRU
+    if timer == TIMER_RDTSC:
+        return TIMER_RDTSC
+    raise ValueError(f"Unsupported timer mode: {timer!r}")
+
+
 def _resolve_native_timer(o_bin: str, requested_timer: str) -> str:
-    if requested_timer != "auto":
-        return requested_timer
+    safe_timer = _normalize_timer_choice(requested_timer)
+    if safe_timer != TIMER_AUTO:
+        return safe_timer
     chk = subprocess.run([o_bin, "--check-rdpru"], capture_output=True, text=True, check=False)
-    return "rdpru" if chk.returncode == 0 else "rdtsc"
+    return TIMER_RDPRU if chk.returncode == 0 else TIMER_RDTSC
 
 
 def _apply_native_coresched_policy(
@@ -1028,18 +1042,23 @@ def _apply_kvm_coresched_policy(
 
 
 def _resolve_kvm_timer(o_ssh: list[str], requested_timer: str) -> str:
-    if requested_timer != "auto":
-        return requested_timer
+    safe_timer = _normalize_timer_choice(requested_timer)
+    if safe_timer != TIMER_AUTO:
+        return safe_timer
     chk_kvm = subprocess.run(
         [*o_ssh, "/root/squip_bench/squip_probe --check-rdpru"],
         capture_output=True,
         text=True,
         check=False,
     )
-    return "rdpru" if chk_kvm.returncode == 0 else "rdtsc"
+    return TIMER_RDPRU if chk_kvm.returncode == 0 else TIMER_RDTSC
 
 
 def _start_kvm_observer(o_ssh: list[str], n_muls: int, timer: str) -> Optional[subprocess.Popen]:
+    safe_timer = _normalize_timer_choice(timer)
+    safe_n_muls = int(n_muls)
+    if safe_n_muls < 1:
+        raise ValueError(f"n_muls must be >= 1 (got {safe_n_muls})")
     _run_checked(
         [
             *o_ssh,
@@ -1050,8 +1069,8 @@ def _start_kvm_observer(o_ssh: list[str], n_muls: int, timer: str) -> Optional[s
     )
     o_remote_cmd = (
         "sh -c 'echo $$ > /root/squip_bench/obs.pid; "
-        f"exec /root/squip_bench/squip_probe --mode observe --n {n_muls} "
-        f"--timer {timer} --clock realtime --samples 0 --cpu 0 "
+        f"exec /root/squip_bench/squip_probe --mode observe --n {safe_n_muls} "
+        f"--timer {safe_timer} --clock realtime --samples 0 --cpu 0 "
         "--out /root/squip_bench/observer_raw.csv'"
     )
     o_proc = subprocess.Popen([*o_ssh, o_remote_cmd])
@@ -1849,7 +1868,7 @@ def main(argv: Optional[list[str]] = None) -> int:
             return cmd_run_experiment(cfg, args)
         if args.cmd == "run-perf-policies":
             return cmd_run_perf_policies(cfg, args)
-    except (RuntimeError, FileNotFoundError, OSError) as exc:
+    except (RuntimeError, ValueError, OSError) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return EXIT_INCONCLUSIVE
     return EXIT_INCONCLUSIVE

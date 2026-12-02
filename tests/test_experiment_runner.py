@@ -503,6 +503,37 @@ class TestExperimentRunner(unittest.TestCase):
             self.assertTrue((fake_root / "data" / "raw" / "local_runs" / "b9_unit_test" / "manifest.json").is_file())
             self.assertTrue((fake_root / "data" / "processed" / "b9_unit_test").is_dir())
 
+    def test_timer_normalization_and_start_kvm_observer_allowlist(self) -> None:
+        from unittest import mock
+
+        for choice in ("auto", "rdpru", "rdtsc"):
+            self.assertEqual(er._normalize_timer_choice(choice), choice)
+        for bad_timer in ("rdtsc; uname", "auto' && id", "tsc", ""):
+            with self.assertRaises(ValueError):
+                er._normalize_timer_choice(bad_timer)
+
+        with (
+            mock.patch.object(er.subprocess, "run") as mock_run,
+            mock.patch.object(er.subprocess, "Popen") as mock_popen,
+        ):
+            with self.assertRaises(ValueError):
+                er._start_kvm_observer(["ssh", "host"], 18, "rdtsc; uname")
+            with self.assertRaises(ValueError):
+                er._start_kvm_observer(["ssh", "host"], 0, "rdtsc")
+            mock_run.assert_not_called()
+            mock_popen.assert_not_called()
+
+            mock_run.return_value = mock.Mock(returncode=0, stdout="", stderr="")
+            fake_proc = mock.Mock()
+            fake_proc.poll.return_value = None
+            mock_popen.return_value = fake_proc
+
+            proc = er._start_kvm_observer(["ssh", "host"], 18, "rdpru")
+            self.assertIs(proc, fake_proc)
+            popen_cmd = mock_popen.call_args[0][0]
+            self.assertEqual(popen_cmd[:2], ["ssh", "host"])
+            self.assertIn("--n 18 --timer rdpru --clock realtime", popen_cmd[2])
+
 
 if __name__ == "__main__":
     unittest.main()

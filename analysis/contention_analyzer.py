@@ -2534,7 +2534,7 @@ def main(argv: Optional[list[str]] = None) -> int:
     handler = _CLI_DISPATCH[args.cmd]
     try:
         return handler(args)
-    except (FileNotFoundError, ValueError, KeyError, RuntimeError, lzma.LZMAError, OSError) as exc:
+    except (ValueError, KeyError, RuntimeError, lzma.LZMAError, OSError) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return EXIT_INCONCLUSIVE
 
