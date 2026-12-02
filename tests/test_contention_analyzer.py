@@ -1016,6 +1016,265 @@ class TestContentionAnalyzer(unittest.TestCase):
             self.assertEqual(captured[0]["plots"], 7)
             self.assertEqual(len(set(captured[0]["plot_styles"])), 7)
 
+    def test_aggregate_evals_calibrations_and_compare_runs_consensus(self) -> None:
+        """5-repeat consensus aggregation for evals, calibrations, and compare-runs tables/plots."""
+        from unittest import mock
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_dir = pathlib.Path(tmp)
+            eval_paths: list[pathlib.Path] = []
+            ov_paths: list[pathlib.Path] = []
+            cal_paths: list[pathlib.Path] = []
+            for idx, (max_t, bal, mi_c, ov_pct, cd_n) in enumerate(
+                [
+                    (1.10, 0.48, 0.0000, 0.0004, 4940),
+                    (1.49, 0.51, 0.0017, 0.0005, 4952),
+                    (1.85, 0.52, 0.0025, 0.0007, 4960),
+                    (1.30, 0.49, 0.0005, 0.0006, 4950),
+                    (1.62, 0.50, 0.0012, 0.0003, 4948),
+                ],
+                start=1,
+            ):
+                rdir = tmp_dir / f"b6_r{idx:02d}"
+                rdir.mkdir()
+                ep = rdir / "eval.json"
+                ep.write_text(
+                    json.dumps(
+                        {
+                            "schema_version": 1,
+                            "mode": "isolated",
+                            "sample_counts": {"total": 1000, "class0": 500, "class1": 500},
+                            "welch_dudect": {
+                                "raw_welch_t": max_t * 0.5,
+                                "max_abs_welch_t": max_t,
+                                "signed_max_welch_t": max_t,
+                                "best_crop_percentile": 0.9,
+                                "leak_detected": False,
+                                "strong_leak": False,
+                                "welch_p_value": 0.25,
+                                "curve": [
+                                    {"percentile": 0.5, "cutoff_value": 37.0, "n0": 250, "n1": 250, "welch_t": max_t * 0.5},
+                                    {"percentile": 0.9, "cutoff_value": 37.5, "n0": 450, "n1": 450, "welch_t": max_t},
+                                ],
+                            },
+                            "heldout_classification": {
+                                "train_n": 500,
+                                "test_n": 500,
+                                "threshold": 37.0,
+                                "polarity": ">=",
+                                "tp": 125,
+                                "tn": 125,
+                                "fp": 125,
+                                "fn": 125,
+                                "balanced_accuracy": bal,
+                                "f1_score": 0.49,
+                                "ber": 1.0 - bal,
+                                "roc_auc": bal,
+                            },
+                            "permutation_baseline": {
+                                "permutations": 1000,
+                                "perm_bal_acc_mean": 0.50,
+                                "perm_bal_acc_ci95_low": 0.46,
+                                "perm_bal_acc_ci95_high": 0.54,
+                                "perm_p_value": 0.45,
+                                "mi_effective_bins": 16,
+                                "mi_raw_bits": 0.022,
+                                "mi_miller_madow_bias_bits": 0.021,
+                                "mi_perm_mean_bits": 0.021,
+                                "mi_perm_ci95_high_bits": 0.039,
+                                "mi_perm_p_value": 0.40,
+                                "mi_corrected_bits": mi_c,
+                            },
+                            "distribution_diagnostics": {
+                                "class0": {"n": 500, "mean": 37.1, "std": 0.5, "median": 37.0, "q25": 36.8, "q75": 37.2, "iqr": 0.4, "p95": 37.5},
+                                "class1": {"n": 500, "mean": 37.1, "std": 0.5, "median": 37.0, "q25": 36.8, "q75": 37.2, "iqr": 0.4, "p95": 37.5},
+                                "median_shift": 0.0,
+                                "cohens_d": -0.02,
+                                "welch_df": 990.0,
+                                "ks_statistic": 0.05,
+                                "ks_approx_p_value": 0.5,
+                                "mannwhitney_u": 124000.0,
+                                "mannwhitney_p_value": 0.6,
+                            },
+                            "alignment_diagnostics": {
+                                "join_mode": "timestamp_window",
+                                "window_agg": "mean",
+                                "guard_frac": 0.1,
+                                "total_victim_trials": 1000,
+                                "matched_trials": 998,
+                                "dropped_trials": 2,
+                                "mean_probes_per_trial": 1650.0,
+                                "victim_equal_time_check": {
+                                    "checked": True,
+                                    "class0_median_ns": 8800000.0,
+                                    "class1_median_ns": 8800200.0,
+                                    "max_abs_welch_t": 1.2 + 0.1 * idx,
+                                    "equal_time_passed": True,
+                                },
+                            },
+                            "verdict": "ISOLATION_VERIFIED",
+                            "exit_code": 0,
+                        }
+                    ),
+                    encoding="utf-8",
+                )
+                op = rdir / "overlap_report.json"
+                op.write_text(
+                    json.dumps(
+                        {
+                            "overlap": {"concurrent_overlap_pct": ov_pct},
+                            "forced_idle": {"forced_idle_pct": 99.95},
+                            "case_d": {"total_transitions": cd_n, "runnable_preemptions_to_idle": 2450, "voluntary_sleep_to_idle": 20},
+                            "cadence": {"median_slice_ms": 3.998},
+                            "verdict": "ISOLATED_CASE_D",
+                            "exit_code": 0,
+                        }
+                    ),
+                    encoding="utf-8",
+                )
+                cp = rdir / "calibration_summary.json"
+                cp.write_text(
+                    json.dumps(
+                        {
+                            "calibrate_csv": f"cal_{idx}.csv",
+                            "detected_knee_n_muls": 23,
+                            "knee_jump_cycles": 90.0 + idx,
+                            "expected_zen3_knee_match": True,
+                            "points": [
+                                {"n_muls": 22, "count": 1000, "median_aperf": 27.0 + idx * 0.2, "mean_aperf": 28.0, "p95_aperf": 29.0, "q25_aperf": 27.0, "q75_aperf": 28.0, "iqr_aperf": 1.0},
+                                {"n_muls": 23, "count": 1000, "median_aperf": 118.0 + idx * 0.5, "mean_aperf": 119.0, "p95_aperf": 120.0, "q25_aperf": 118.0, "q75_aperf": 119.0, "iqr_aperf": 1.0},
+                            ],
+                        }
+                    ),
+                    encoding="utf-8",
+                )
+                eval_paths.append(ep)
+                ov_paths.append(op)
+                cal_paths.append(cp)
+
+            cons_eval_json = tmp_dir / "cons_eval.json"
+            repeats_csv = tmp_dir / "repeats.csv"
+            cons_fig = tmp_dir / "cons_welch.pdf"
+            cons_cal_json = tmp_dir / "cons_cal.json"
+            cons_cal_csv = tmp_dir / "cons_cal.csv"
+            cons_cal_fig = tmp_dir / "cons_cal.pdf"
+            fake_mods, captured = self._build_fake_matplotlib()
+
+            with mock.patch.dict(sys.modules, fake_mods):
+                rc_ae = ca.main(
+                    [
+                        "aggregate-evals",
+                        *[arg for p in eval_paths for arg in ("--eval", str(p))],
+                        *[arg for p in ov_paths for arg in ("--overlap", str(p))],
+                        "--out-json",
+                        str(cons_eval_json),
+                        "--out-repeats-csv",
+                        str(repeats_csv),
+                        "--plot",
+                        str(cons_fig),
+                    ]
+                )
+                rc_ac = ca.main(
+                    [
+                        "aggregate-calibrations",
+                        *[arg for p in cal_paths for arg in ("--cal-json", str(p))],
+                        "--out-json",
+                        str(cons_cal_json),
+                        "--out-csv",
+                        str(cons_cal_csv),
+                        "--plot",
+                        str(cons_cal_fig),
+                    ]
+                )
+            self.assertEqual(rc_ae, 0)
+            self.assertEqual(rc_ac, 0)
+            self.assertTrue(cons_fig.is_file() and cons_cal_fig.is_file())
+
+            cons_eval = json.loads(cons_eval_json.read_text(encoding="utf-8"))
+            self.assertEqual(cons_eval["verdict"], "ISOLATION_VERIFIED")
+            self.assertEqual(cons_eval["consensus"]["repeats"], 5)
+            self.assertEqual(cons_eval["consensus"]["agreement_label"], "5/5")
+            self.assertEqual(cons_eval["consensus"]["total_samples_across_repeats"], 5000)
+            self.assertAlmostEqual(cons_eval["welch_dudect"]["max_abs_welch_t"], 1.49, places=4)
+            self.assertEqual(cons_eval["consensus"]["representative_repeat"], "b6_r02")
+            self.assertIn("min_abs_welch_t", cons_eval["welch_dudect"]["curve"][0])
+            with repeats_csv.open(encoding="utf-8") as fh:
+                rep_rows = list(csv.DictReader(fh))
+            self.assertEqual(len(rep_rows), 5)
+            self.assertIn("concurrent_overlap_pct", rep_rows[0])
+
+            cons_cal = json.loads(cons_cal_json.read_text(encoding="utf-8"))
+            self.assertEqual(cons_cal["detected_knee_n_muls"], 23)
+            self.assertEqual(cons_cal["consensus"]["agreement_label"], "5/5")
+            self.assertTrue(cons_cal["expected_zen3_knee_match"])
+            self.assertTrue(cons_cal_csv.is_file())
+
+            # compare-runs on consensus JSON preserves 13-col summary CSV + populates spread cols in full CSV/MD.
+            cons_ov_json = tmp_dir / "cons_ov.json"
+            cons_ov_json.write_text(
+                json.dumps(
+                    {
+                        "overlap": {"concurrent_overlap_pct": 0.0005},
+                        "forced_idle": {"forced_idle_pct": 99.95},
+                        "case_d": {"total_transitions": 4950, "runnable_preemptions_to_idle": 2450, "voluntary_sleep_to_idle": 20},
+                        "cadence": {"median_slice_ms": 3.998},
+                        "consensus": {
+                            "repeats": 5,
+                            "agreement_label": "5/5",
+                            "metrics": {
+                                "concurrent_overlap_pct": {"min": 0.0003, "max": 0.0007},
+                                "total_transitions": {"min": 4940, "max": 4960},
+                            },
+                        },
+                    }
+                ),
+                encoding="utf-8",
+            )
+            cmp_csv = tmp_dir / "cmp.csv"
+            cmp_full = tmp_dir / "cmp_full.csv"
+            cmp_md = tmp_dir / "cmp.md"
+            cmp_pdf = tmp_dir / "cmp.pdf"
+            with mock.patch.dict(sys.modules, fake_mods):
+                rc_cmp = ca.main(
+                    [
+                        "compare-runs",
+                        "--run",
+                        f"B6 Consensus={cons_eval_json}",
+                        "--overlap",
+                        f"B6 Consensus={cons_ov_json}",
+                        "--out-csv",
+                        str(cmp_csv),
+                        "--out-full-csv",
+                        str(cmp_full),
+                        "--out-md",
+                        str(cmp_md),
+                        "--plot",
+                        str(cmp_pdf),
+                    ]
+                )
+            self.assertEqual(rc_cmp, 0)
+            with cmp_csv.open(encoding="utf-8") as fh:
+                self.assertEqual(len(csv.DictReader(fh).fieldnames or []), 13)
+            with cmp_full.open(encoding="utf-8") as fh:
+                f_rows = list(csv.DictReader(fh))
+            self.assertEqual(f_rows[0]["repeats"], "5")
+            self.assertEqual(f_rows[0]["verdict_agreement"], "5/5")
+            self.assertEqual(f_rows[0]["max_abs_welch_t_min"], "1.1000")
+            self.assertEqual(f_rows[0]["max_abs_welch_t_max"], "1.8500")
+            md_txt = cmp_md.read_text(encoding="utf-8")
+            self.assertIn("5/5", md_txt)
+            self.assertIn("[1.1000–1.8500]", md_txt)
+
+            # Fail-closed check: 1 leaky repeat in isolated mode -> aggregate-evals returns exit 1.
+            leaky = json.loads(eval_paths[4].read_text(encoding="utf-8"))
+            leaky["verdict"] = "LEAKAGE_DETECTED"
+            leaky["exit_code"] = 1
+            leaky["welch_dudect"]["max_abs_welch_t"] = 9.2
+            leaky["welch_dudect"]["leak_detected"] = True
+            eval_paths[4].write_text(json.dumps(leaky), encoding="utf-8")
+            rc_leak = ca.main(["aggregate-evals", *[arg for p in eval_paths for arg in ("--eval", str(p))]])
+            self.assertEqual(rc_leak, 1)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -41,28 +41,31 @@ On a freshly installed headless **Debian 13** host:
 
 ---
 
-## Stage 1: Native CPU Experiments
+## Stage 1: Native CPU Experiments (10-Run Consensus + 30-Repeat Overhead)
 
-Because `make preflight` confines `user.slice` to housekeeping CPUs, launch native runs targeting test CPUs inside `coresched-auditor.slice`:
+Because `make preflight` confines `user.slice` to housekeeping CPUs, launch native runs targeting test CPUs inside `coresched-auditor.slice`. Passing `--repeats 10` writes independent sealed captures to `data/raw/local_runs/<run_id>_r01.._r10` and aggregates consensus statistics and `calibration_summary.json` / `eval.json` into `data/processed/<run_id>/`:
 
 ```bash
-# Hardware ALU1 saturation knee calibration (CPU 7, N=1..30 imulq)
+# Hardware ALU1 saturation knee calibration (CPU 7, N=1..30 imulq x 10 repeats)
 sudo systemd-run --quiet --scope --slice=coresched-auditor.slice --same-dir -- \
   setpriv --reuid="$(id -u)" --regid="$(id -g)" --init-groups --reset-env -- \
   python3 analysis/experiment_runner.py run-calibration \
-    --run-id b1_calibration_n1_30 --samples 1000 --plot
+    --run-id b1_calibration_n1_30 --samples 1000 --repeats 10 --plot
 
-# Native intra-core co-execution control (CPUs 7 & 23, Unisolated)
+# Native intra-core co-execution control (CPUs 7 & 23, Unisolated, 10 repeats)
 sudo systemd-run --quiet --scope --slice=coresched-auditor.slice --same-dir -- \
   setpriv --reuid="$(id -u)" --regid="$(id -g)" --init-groups --reset-env -- \
   python3 analysis/experiment_runner.py run-experiment \
-    --run-id b2_native_unisolated --regime native --topology smt --policy unisolated
+    --run-id b2_native_unisolated --regime native --topology smt \
+    --policy unisolated --repeats 10 --window-agg mean --compress-raw \
+    --allow-unequal-victim-time
 
-# Native intra-core PR_SCHED_CORE enforcement (CPUs 7 & 23, Distinct Cookies)
+# Native intra-core PR_SCHED_CORE enforcement (CPUs 7 & 23, Distinct Cookies, 10 repeats)
 sudo systemd-run --quiet --scope --slice=coresched-auditor.slice --same-dir -- \
   setpriv --reuid="$(id -u)" --regid="$(id -g)" --init-groups --reset-env -- \
   python3 analysis/experiment_runner.py run-experiment \
-    --run-id b3_native_distinct --regime native --topology smt --policy distinct_cookies
+    --run-id b3_native_distinct --regime native --topology smt \
+    --policy distinct_cookies --repeats 10 --window-agg mean --compress-raw
 
 # ftrace-free 4-policy perf stat overhead benchmark (30 repeats x 150k samples)
 sudo systemd-run --quiet --scope --slice=coresched-auditor.slice --same-dir -- \
@@ -73,7 +76,7 @@ sudo systemd-run --quiet --scope --slice=coresched-auditor.slice --same-dir -- \
 
 ---
 
-## Stage 2: KVM/QEMU Cross-VM Experiments
+## Stage 2: KVM/QEMU Cross-VM Experiments (10-Run Consensus)
 
 ### 2A. 1-vCPU Intra-Core SMT Runs (`TOPO=smt SMP=1`)
 
@@ -82,20 +85,22 @@ sudo -v
 make vms-start TOPO=smt SMP=1
 python3 analysis/experiment_runner.py sync-guests
 
-# KVM 1-vCPU unisolated positive control (expect |t| > 4.5, exit 0)
+# KVM 1-vCPU unisolated positive control (10 repeats; expect 10/10 |t| > 4.5, exit 0)
 python3 analysis/experiment_runner.py run-experiment \
   --run-id b4_kvm_smt_unisolated --regime kvm --topology smt --smp 1 \
-  --policy unisolated --with-trace
+  --policy unisolated --repeats 10 --window-agg mean --compress-raw \
+  --allow-unequal-victim-time --with-trace
 
-# Negative check: --scope thread leaves child CPU 0/KVM at 0x0 -> confirms cookie & trace violations
+# Negative check: --scope thread leaves child CPU 0/KVM at 0x0 -> confirms 10/10 cookie & trace violations
 python3 analysis/experiment_runner.py run-experiment \
   --run-id b5_kvm_h1_scope_thread --regime kvm --topology smt --smp 1 \
-  --policy scope_thread --with-trace
+  --policy scope_thread --repeats 10 --window-agg mean --compress-raw --with-trace
 
-# Primary KVM 1-vCPU PR_SCHED_CORE isolation test (Case D forced-idle)
+# Primary KVM 1-vCPU PR_SCHED_CORE isolation test (10 repeats; Case D forced-idle)
 python3 analysis/experiment_runner.py run-experiment \
   --run-id b6_kvm_smt_distinct --regime kvm --topology smt --smp 1 \
-  --policy distinct_cookies --with-trace --plot
+  --policy distinct_cookies --repeats 10 --window-agg mean --compress-raw \
+  --with-trace --plot
 
 make vms-stop
 ```
@@ -109,7 +114,8 @@ python3 analysis/experiment_runner.py sync-guests
 
 python3 analysis/experiment_runner.py run-experiment \
   --run-id b7_kvm_smt_2vcpu --regime kvm --topology smt --smp 2 \
-  --policy distinct_cookies --with-trace
+  --policy distinct_cookies --repeats 10 --window-agg mean --compress-raw \
+  --with-trace
 
 make vms-stop
 ```
@@ -121,22 +127,22 @@ make vms-start TOPO=same_l3 SMP=1
 python3 analysis/experiment_runner.py sync-guests
 python3 analysis/experiment_runner.py run-experiment \
   --run-id b8a_kvm_same_l3 --regime kvm --topology same_l3 --smp 1 \
-  --policy unisolated
+  --policy unisolated --repeats 10 --window-agg mean --compress-raw
 make vms-stop
 
 make vms-start TOPO=cross_ccx SMP=1
 python3 analysis/experiment_runner.py sync-guests
 python3 analysis/experiment_runner.py run-experiment \
   --run-id b8b_kvm_cross_ccx --regime kvm --topology cross_ccx --smp 1 \
-  --policy unisolated
+  --policy unisolated --repeats 10 --window-agg mean --compress-raw
 make vms-stop
 ```
 
 ---
 
-## Stage 3: Cross-Run Synthesis & Post-Run Audit
+## Stage 3: Cross-Run Synthesis, Consensus Re-Aggregation & Figures
 
-Note: Under quantized KVM `rdtsc`, pass `--window-agg mean` when re-running `contention_analyzer.py analyze-run` if per-trial medians collapse to identical discrete steps, and pass `--allow-unequal-victim-time` when auditing unisolated SMT runs (`B2`/`B4`) where reciprocal `ALU1` contention causes sub-percent victim duration shifts.
+Note: Under quantized KVM `rdtsc`, `--window-agg mean` prevents quantized step collapse across all runs (`B2`–`B8b`), `--compress-raw` stores `observer_raw.csv.xz` inside each `_r01.._r10` directory, and `--allow-unequal-victim-time` audits unisolated SMT runs (`B2`/`B4`) where reciprocal `ALU1` contention causes sub-percent victim duration shifts. Each consensus `data/processed/<run_id>/` directory holds `eval.json`, `repeats_summary.csv`, and (for traced runs) `overlap_report.json` plus representative `sched_intervals.csv`.
 
 ```bash
 python3 analysis/contention_analyzer.py meta-summary \
@@ -162,10 +168,56 @@ python3 analysis/contention_analyzer.py compare-runs \
   --out-md data/processed/experiment_summary.md \
   --plot figures/dudect_welch.pdf
 
-# Verify SHA-256 locks and equal-time victim invariants across captures:
+# Regenerate consensus dashboard, timeline comparison, and pooled 10-repeat distribution panels:
+python3 analysis/infographic_generator.py experiment-dashboard \
+  --calibration-json data/processed/b1_calibration_n1_30/calibration_summary.json \
+  --overlap-json data/processed/b6_kvm_smt_distinct/overlap_report.json \
+  --unisolated-json data/processed/b4_kvm_smt_unisolated/eval.json \
+  --isolated-json data/processed/b6_kvm_smt_distinct/eval.json \
+  --perf-csv data/raw/local_runs/b9_perf_4policy/perf_policies.csv \
+  --out-pdf figures/experiment_dashboard.pdf \
+  --out-svg docs/figures/experiment_dashboard.svg
+
+python3 analysis/infographic_generator.py timeline-comparison \
+  --broken-intervals data/processed/b5_kvm_h1_scope_thread/sched_intervals.csv \
+  --broken-report data/processed/b5_kvm_h1_scope_thread/overlap_report.json \
+  --isolated-intervals data/processed/b6_kvm_smt_distinct/sched_intervals.csv \
+  --isolated-report data/processed/b6_kvm_smt_distinct/overlap_report.json \
+  --out-pdf figures/h1_vs_isolated_timeline.pdf \
+  --out-svg docs/figures/h1_vs_isolated_timeline.svg
+
+DIST_ARGS=()
+for i in $(seq -w 1 10); do
+  DIST_ARGS+=(
+    --unisolated-samples "data/raw/local_runs/b4_kvm_smt_unisolated_r${i}/observer_raw.csv.xz"
+    --unisolated-labels "data/raw/local_runs/b4_kvm_smt_unisolated_r${i}/victim_labels.csv"
+    --isolated-samples "data/raw/local_runs/b6_kvm_smt_distinct_r${i}/observer_raw.csv.xz"
+    --isolated-labels "data/raw/local_runs/b6_kvm_smt_distinct_r${i}/victim_labels.csv"
+  )
+done
+python3 analysis/infographic_generator.py distribution-comparison \
+  "${DIST_ARGS[@]}" \
+  --guard-frac 0.10 --window-agg mean \
+  --out-pdf figures/fig_distribution_before_after.pdf \
+  --out-svg docs/figures/distribution_before_after.svg
+
+# Offline consensus re-aggregation example (from saved _r01.._r10 JSONs):
+AGG_ARGS=()
+for i in $(seq -w 1 10); do
+  AGG_ARGS+=(
+    --eval "data/processed/b6_kvm_smt_distinct_r${i}/eval.json"
+    --overlap "data/processed/b6_kvm_smt_distinct_r${i}/overlap_report.json"
+  )
+done
+python3 analysis/contention_analyzer.py aggregate-evals \
+  "${AGG_ARGS[@]}" \
+  --out-json data/processed/b6_kvm_smt_distinct/eval.json \
+  --out-repeats-csv data/processed/b6_kvm_smt_distinct/repeats_summary.csv
+
+# Verify SHA-256 locks, consensus agreement, and equal-time victim invariants across captures:
 ls -la data/raw/local_runs/*/manifest.json
-grep -E '"scientific_stack"|"equal_time_passed"' data/processed/*/eval.json
-grep -E '"concurrent_overlap_pct"|"forced_idle_pct"|"total_transitions"|"verdict"' \
+grep -E '"agreement_label"|"equal_time_passed"' data/processed/*/eval.json
+grep -E '"concurrent_overlap_pct"|"forced_idle_pct"|"total_transitions"|"agreement_label"|"verdict"' \
   data/processed/b6_kvm_smt_distinct/overlap_report.json \
   data/processed/b7_kvm_smt_2vcpu/overlap_report.json
 ```

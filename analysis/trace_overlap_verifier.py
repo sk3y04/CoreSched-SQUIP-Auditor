@@ -16,11 +16,14 @@ from __future__ import annotations
 
 import argparse
 import csv
+import gzip
 import hashlib
 import json
+import lzma
 import math
 import pathlib
 import re
+import shutil
 import statistics
 import sys
 from dataclasses import dataclass
@@ -694,13 +697,19 @@ def render_overlap_plot(
         ax.legend(handles=handles, loc="upper right", ncol=len(handles), fontsize=8, frameon=True)
 
     hz = report.get("env_timing", {}).get("config_hz", 250)
+    cons_blk = report.get("consensus")
+    cons_tag = (
+        f" (n={cons_blk['repeats']}, {cons_blk['agreement_label']})"
+        if isinstance(cons_blk, dict) and cons_blk.get("repeats", 1) > 1
+        else ""
+    )
     ax.set_xlim(win_start_ms, win_end_ms)
     ax.set_ylim(-0.6, 1.8)
     ax.set_yticks([0, 1])
     ax.set_yticklabels([f"CPU {v_cpu} (Victim)", f"CPU {o_cpu} (Observer)"])
     ax.set_xlabel(f"Elapsed Time (ms, {report.get('timestamp_mode', 'x86-tsc')})")
     ax.set_title(
-        f"Core Scheduling Timeline ({hz} Hz EEVDF) — Overlap: {report['overlap']['concurrent_overlap_pct']:.3f}%, "
+        f"Core Scheduling Timeline ({hz} Hz EEVDF){cons_tag} — Overlap: {report['overlap']['concurrent_overlap_pct']:.3f}%, "
         f"Case D: {report['case_d']['total_transitions']}"
     )
     ax.grid(axis="x", alpha=0.25)
@@ -710,17 +719,270 @@ def render_overlap_plot(
     plt.close(fig)
 
 
+def _open_trace_text(path: pathlib.Path):
+    """Open plain, `.gz`, or `.xz` trace report as UTF-8 text."""
+    name = path.name.lower()
+    if name.endswith(".xz"):
+        return lzma.open(path, mode="rt", encoding="utf-8", errors="replace")
+    if name.endswith(".gz"):
+        return gzip.open(path, mode="rt", encoding="utf-8", errors="replace")
+    return path.open("r", encoding="utf-8", errors="replace")
+
+
 def _parse_pid_csv(raw: str) -> set[int]:
     if not raw.strip():
         return set()
     return {int(part.strip()) for part in raw.split(",") if part.strip()}
 
 
+def _summarize_series(vals: list[float], digits: int = 6) -> dict:
+    """Compute pure-stdlib cross-run summary statistics for a numeric series."""
+    if not vals:
+        return {
+            "n": 0,
+            "median": 0.0,
+            "iqr": 0.0,
+            "min": 0.0,
+            "max": 0.0,
+            "mean": 0.0,
+            "std": 0.0,
+            "values": [],
+        }
+    s = sorted(float(v) for v in vals)
+    med = float(statistics.median(s))
+    q25 = _percentile(s, 0.25)
+    q75 = _percentile(s, 0.75)
+    mean_v = float(statistics.fmean(s))
+    std_v = float(statistics.stdev(s)) if len(s) >= 2 else 0.0
+    return {
+        "n": len(vals),
+        "median": round(med, digits),
+        "iqr": round(q75 - q25, digits),
+        "min": round(s[0], digits),
+        "max": round(s[-1], digits),
+        "mean": round(mean_v, digits),
+        "std": round(std_v, digits),
+        "values": [round(float(v), digits) for v in vals],
+    }
+
+
+def _load_intervals_csv_rows(path: pathlib.Path) -> list[ExecInterval]:
+    rows: list[ExecInterval] = []
+    with path.open("r", encoding="utf-8", newline="") as fh:
+        for r in csv.DictReader(fh):
+            rows.append(
+                ExecInterval(
+                    cpu=int(r["cpu"]),
+                    t_in_ns=int(r["t_in_ns"]),
+                    t_out_ns=int(r["t_out_ns"]),
+                    pid=int(r["pid"]),
+                    comm=str(r["comm"]),
+                    domain=str(r["domain"]),
+                )
+            )
+    return rows
+
+
+def aggregate_overlap_reports(report_paths: list[pathlib.Path]) -> dict:
+    """Aggregate K repeat overlap_report.json outputs into a fail-closed consensus report."""
+    if not report_paths:
+        raise ValueError("At least one overlap_report.json path is required.")
+
+    reports: list[dict] = []
+    for p in report_paths:
+        if not p.is_file():
+            raise FileNotFoundError(f"Overlap report not found: {p}")
+        reports.append(json.loads(p.read_text(encoding="utf-8")))
+
+    verdict_counts: dict[str, int] = {}
+    exit_codes: list[int] = []
+    for rep in reports:
+        v = str(rep.get("verdict", "INCONCLUSIVE"))
+        verdict_counts[v] = verdict_counts.get(v, 0) + 1
+        exit_codes.append(int(rep.get("exit_code", EXIT_INCONCLUSIVE)))
+
+    k = len(reports)
+    has_missing_metrics = any(
+        "overlap" not in rep or "forced_idle" not in rep or "case_d" not in rep or "cadence" not in rep
+        for rep in reports
+    )
+    if any(ec == EXIT_INCONCLUSIVE for ec in exit_codes) or has_missing_metrics:
+        cons_verdict = "INCONCLUSIVE"
+        cons_exit = EXIT_INCONCLUSIVE
+    elif any(ec == EXIT_VIOLATION for ec in exit_codes):
+        cons_verdict = "OVERLAP_VIOLATION"
+        cons_exit = EXIT_VIOLATION
+    else:
+        cons_verdict = "ISOLATED_CASE_D"
+        cons_exit = EXIT_PASS
+
+    agree_count = verdict_counts.get(cons_verdict, 0)
+    agreement_label = f"{agree_count}/{k}"
+    unanimous = agree_count == k
+
+    if cons_exit == EXIT_INCONCLUSIVE and has_missing_metrics:
+        return {
+            "schema_version": 2,
+            "victim_cpu": reports[0].get("victim_cpu"),
+            "observer_cpu": reports[0].get("observer_cpu"),
+            "verdict": cons_verdict,
+            "exit_code": cons_exit,
+            "reason": "One or more repeat trace reports were inconclusive or lacked interval metrics.",
+            "consensus": {
+                "repeats": k,
+                "verdict_counts": verdict_counts,
+                "unanimous": unanimous,
+                "agreement_count": agree_count,
+                "agreement_label": agreement_label,
+                "representative_repeat": report_paths[0].parent.name,
+                "representative_report_path": str(report_paths[0]),
+                "representative_intervals_csv": None,
+                "metrics": {},
+                "per_repeat": [
+                    {
+                        "repeat_id": p.parent.name,
+                        "report_path": str(p),
+                        "verdict": str(r.get("verdict", "INCONCLUSIVE")),
+                        "exit_code": int(r.get("exit_code", EXIT_INCONCLUSIVE)),
+                    }
+                    for p, r in zip(report_paths, reports)
+                ],
+            },
+        }
+
+    series_specs = {
+        "concurrent_overlap_pct": [float(r["overlap"]["concurrent_overlap_pct"]) for r in reports],
+        "concurrent_overlap_of_active_pct": [float(r["overlap"]["concurrent_overlap_of_active_pct"]) for r in reports],
+        "max_overlap_window_ns": [float(r["overlap"]["max_overlap_window_ns"]) for r in reports],
+        "forced_idle_pct": [float(r["forced_idle"]["forced_idle_pct"]) for r in reports],
+        "total_transitions": [float(r["case_d"]["total_transitions"]) for r in reports],
+        "runnable_preemptions_to_idle": [float(r["case_d"].get("runnable_preemptions_to_idle", 0)) for r in reports],
+        "voluntary_sleep_to_idle": [float(r["case_d"].get("voluntary_sleep_to_idle", 0)) for r in reports],
+        "median_slice_ms": [float(r["cadence"]["median_slice_ms"]) for r in reports],
+        "p95_slice_ms": [float(r["cadence"]["p95_slice_ms"]) for r in reports],
+    }
+    metrics = {name: _summarize_series(vals) for name, vals in series_specs.items()}
+
+    ov_vals = series_specs["concurrent_overlap_pct"]
+    med_ov = metrics["concurrent_overlap_pct"]["median"]
+    rep_idx = min(range(k), key=lambda idx: abs(ov_vals[idx] - med_ov))
+    rep_path = report_paths[rep_idx]
+    rep_report = reports[rep_idx]
+    sib_iv = rep_path.parent / "sched_intervals.csv"
+    rep_iv_path = str(sib_iv) if sib_iv.is_file() else None
+
+    per_repeat = []
+    for p, r in zip(report_paths, reports):
+        per_repeat.append(
+            {
+                "repeat_id": p.parent.name,
+                "report_path": str(p),
+                "verdict": str(r.get("verdict")),
+                "exit_code": int(r.get("exit_code", EXIT_INCONCLUSIVE)),
+                "concurrent_overlap_pct": float(r["overlap"]["concurrent_overlap_pct"]),
+                "forced_idle_pct": float(r["forced_idle"]["forced_idle_pct"]),
+                "total_transitions": int(r["case_d"]["total_transitions"]),
+                "runnable_preemptions_to_idle": int(r["case_d"].get("runnable_preemptions_to_idle", 0)),
+                "voluntary_sleep_to_idle": int(r["case_d"].get("voluntary_sleep_to_idle", 0)),
+                "median_slice_ms": float(r["cadence"]["median_slice_ms"]),
+            }
+        )
+
+    med_total_win = int(round(statistics.median(float(r.get("total_window_ns", 0)) for r in reports)))
+    med_v_dom = int(round(statistics.median(float(r.get("victim_domain_ns", 0)) for r in reports)))
+    med_o_dom = int(round(statistics.median(float(r.get("observer_domain_ns", 0)) for r in reports)))
+    med_v_idle = int(round(statistics.median(float(r.get("victim_idle_swapper_ns", 0)) for r in reports)))
+    med_o_idle = int(round(statistics.median(float(r.get("observer_idle_swapper_ns", 0)) for r in reports)))
+    med_ov_ns = int(round(statistics.median(float(r["overlap"].get("concurrent_overlap_ns", 0)) for r in reports)))
+    med_ov_cnt = int(round(statistics.median(float(r["overlap"].get("overlap_event_count", 0)) for r in reports)))
+    med_fi_ns = int(round(statistics.median(float(r["forced_idle"].get("forced_idle_ns", 0)) for r in reports)))
+    med_v_fi_ns = int(round(statistics.median(float(r["forced_idle"].get("victim_forced_idle_ns", 0)) for r in reports)))
+    med_o_fi_ns = int(round(statistics.median(float(r["forced_idle"].get("observer_forced_idle_ns", 0)) for r in reports)))
+
+    return {
+        "schema_version": 2,
+        "trace_sha256": rep_report.get("trace_sha256"),
+        "timestamp_mode": rep_report.get("timestamp_mode"),
+        "tsc_freq_hz": rep_report.get("tsc_freq_hz"),
+        "victim_cpu": rep_report.get("victim_cpu"),
+        "observer_cpu": rep_report.get("observer_cpu"),
+        "env_timing": rep_report.get("env_timing"),
+        "total_window_ns": med_total_win,
+        "victim_domain_ns": med_v_dom,
+        "observer_domain_ns": med_o_dom,
+        "victim_idle_swapper_ns": med_v_idle,
+        "observer_idle_swapper_ns": med_o_idle,
+        "overlap": {
+            "concurrent_overlap_ns": med_ov_ns,
+            "concurrent_overlap_pct": metrics["concurrent_overlap_pct"]["median"],
+            "concurrent_overlap_of_active_pct": metrics["concurrent_overlap_of_active_pct"]["median"],
+            "max_overlap_window_ns": int(round(metrics["max_overlap_window_ns"]["median"])),
+            "overlap_event_count": med_ov_cnt,
+            "threshold_pct": rep_report["overlap"].get("threshold_pct", 0.5),
+        },
+        "forced_idle": {
+            "forced_idle_ns": med_fi_ns,
+            "forced_idle_pct": metrics["forced_idle_pct"]["median"],
+            "victim_forced_idle_ns": med_v_fi_ns,
+            "observer_forced_idle_ns": med_o_fi_ns,
+        },
+        "case_d": {
+            "total_transitions": int(round(metrics["total_transitions"]["median"])),
+            "runnable_preemptions_to_idle": int(round(metrics["runnable_preemptions_to_idle"]["median"])),
+            "voluntary_sleep_to_idle": int(round(metrics["voluntary_sleep_to_idle"]["median"])),
+        },
+        "cadence": {
+            "domain_slice_count": int(round(statistics.median(float(r["cadence"].get("domain_slice_count", 0)) for r in reports))),
+            "median_slice_ms": metrics["median_slice_ms"]["median"],
+            "p95_slice_ms": metrics["p95_slice_ms"]["median"],
+            "expected_tick_ms": rep_report["cadence"].get("expected_tick_ms"),
+            "base_slice_ms": rep_report["cadence"].get("base_slice_ms"),
+        },
+        "verdict": cons_verdict,
+        "exit_code": cons_exit,
+        "limitations": rep_report.get("limitations", []),
+        "consensus": {
+            "repeats": k,
+            "verdict_counts": verdict_counts,
+            "unanimous": unanimous,
+            "agreement_count": agree_count,
+            "agreement_label": agreement_label,
+            "representative_repeat": rep_path.parent.name,
+            "representative_report_path": str(rep_path),
+            "representative_intervals_csv": rep_iv_path,
+            "metrics": metrics,
+            "per_repeat": per_repeat,
+        },
+    }
+
+
+def _write_overlap_repeats_csv(path: pathlib.Path, per_repeat: list[dict]) -> None:
+    if not per_repeat:
+        return
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fieldnames = list(per_repeat[0].keys())
+    with path.open("w", newline="", encoding="utf-8") as fh:
+        w = csv.DictWriter(fh, fieldnames=fieldnames)
+        w.writeheader()
+        w.writerows(per_repeat)
+
+
 def build_arg_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         description="Module 2: Reconstruct x86-tsc sched_switch intervals and verify Case D."
     )
-    p.add_argument("--trace", required=True, help="Path to `trace-cmd report` text output.")
+    p.add_argument("--trace", help="Path to `trace-cmd report` text (.txt/.gz/.xz) output.")
+    p.add_argument(
+        "--aggregate",
+        action="append",
+        default=[],
+        help="Path to a repeat overlap_report.json to aggregate into consensus (repeatable).",
+    )
+    p.add_argument(
+        "--copy-representative-intervals",
+        help="When using --aggregate, copy the representative repeat's sched_intervals.csv to this path.",
+    )
+    p.add_argument("--out-repeats-csv", help="Optional CSV table of per-repeat trace overlap metrics.")
     p.add_argument("--victim-cpu", type=int, default=7)
     p.add_argument("--observer-cpu", type=int, default=23)
     p.add_argument("--victim-pids", default="", help="Comma-separated victim PIDs/TIDs.")
@@ -749,6 +1011,50 @@ def build_arg_parser() -> argparse.ArgumentParser:
 
 def main(argv: Optional[list[str]] = None) -> int:
     args = build_arg_parser().parse_args(argv)
+    if args.aggregate:
+        try:
+            consensus_report = aggregate_overlap_reports([pathlib.Path(p) for p in args.aggregate])
+        except (FileNotFoundError, ValueError, KeyError, json.JSONDecodeError) as exc:
+            print(f"ERROR: {exc}", file=sys.stderr)
+            return EXIT_INCONCLUSIVE
+
+        if args.out_repeats_csv:
+            _write_overlap_repeats_csv(
+                pathlib.Path(args.out_repeats_csv),
+                consensus_report.get("consensus", {}).get("per_repeat", []),
+            )
+
+        rep_iv_raw = consensus_report.get("consensus", {}).get("representative_intervals_csv")
+        if args.copy_representative_intervals and rep_iv_raw:
+            rep_iv = pathlib.Path(rep_iv_raw)
+            dst_iv = pathlib.Path(args.copy_representative_intervals)
+            if rep_iv.is_file() and rep_iv.resolve() != dst_iv.resolve():
+                dst_iv.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(rep_iv, dst_iv)
+
+        if args.report_json:
+            out_json = pathlib.Path(args.report_json)
+            out_json.parent.mkdir(parents=True, exist_ok=True)
+            out_json.write_text(json.dumps(consensus_report, indent=2) + "\n", encoding="utf-8")
+        else:
+            print(json.dumps(consensus_report, indent=2))
+
+        if args.plot and consensus_report["exit_code"] != EXIT_INCONCLUSIVE and rep_iv_raw:
+            rep_iv = pathlib.Path(rep_iv_raw)
+            if rep_iv.is_file():
+                intervals = _load_intervals_csv_rows(rep_iv)
+                render_overlap_plot(
+                    pathlib.Path(args.plot),
+                    intervals,
+                    consensus_report,
+                    window_ms=args.plot_window_ms,
+                )
+        return int(consensus_report["exit_code"])
+
+    if not args.trace:
+        print("ERROR: Specify --trace or --aggregate.", file=sys.stderr)
+        return EXIT_INCONCLUSIVE
+
     trace_path = pathlib.Path(args.trace)
     if not trace_path.exists():
         print(f"ERROR: Trace file not found: {trace_path}", file=sys.stderr)
@@ -769,9 +1075,9 @@ def main(argv: Optional[list[str]] = None) -> int:
     trace_hash = sha256_file(trace_path)
 
     try:
-        with trace_path.open("r", encoding="utf-8", errors="replace") as fh:
+        with _open_trace_text(trace_path) as fh:
             events, ts_mode = parse_trace_report(fh, tsc_freq_hz=tsc_freq_hz)
-    except ValueError as exc:
+    except (ValueError, lzma.LZMAError, OSError) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return EXIT_INCONCLUSIVE
 

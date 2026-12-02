@@ -300,6 +300,160 @@ class TestExperimentRunner(unittest.TestCase):
             self.assertAlmostEqual(er._read_core_forceidle_sum_ms(["101", "102"], proc_root=proc_root), 50.0, places=4)
             self.assertIsNone(er._read_core_forceidle_sum_ms(["999"], proc_root=proc_root))
 
+    def test_multi_repeat_cli_calibration_and_experiment_orchestration(self) -> None:
+        """Multi-repeat calibration & experiment invoke child _r01.._r0K runs and aggregate consensus."""
+        import contextlib
+        import io
+        from unittest import mock
+
+        parser = er.build_arg_parser()
+        cal_args = parser.parse_args(["run-calibration", "--repeats", "5", "--cooldown-sec", "0.5"])
+        self.assertEqual(cal_args.repeats, 5)
+        self.assertEqual(cal_args.cooldown_sec, 0.5)
+        exp_args = parser.parse_args(
+            ["run-experiment", "--run-id", "b6", "--regime", "kvm", "--policy", "distinct_cookies", "--repeats", "5"]
+        )
+        self.assertEqual(exp_args.repeats, 5)
+        self.assertEqual(exp_args.cooldown_sec, 1.0)
+        plan_args = parser.parse_args(["plan-suite"])
+        self.assertEqual(plan_args.repeats, 10)
+
+        # Invalid --repeats 0 must fail closed with exit 2.
+        stderr_buf = io.StringIO()
+        with contextlib.redirect_stderr(stderr_buf):
+            self.assertEqual(
+                er.main(["run-experiment", "--run-id", "bad", "--regime", "kvm", "--policy", "distinct_cookies", "--repeats", "0"]),
+                2,
+            )
+            self.assertEqual(er.main(["run-calibration", "--repeats", "0"]), 2)
+
+        # Verify plan-suite embeds 10-repeat consensus flags and preserves topology substrings.
+        plan_buf = io.StringIO()
+        with contextlib.redirect_stdout(plan_buf):
+            self.assertEqual(er.main(["plan-suite", "--repeats", "10"]), 0)
+        plan_txt = plan_buf.getvalue()
+        self.assertIn("--repeats 10 --window-agg mean --compress-raw", plan_txt)
+        self.assertIn("--run-id b1_calibration_n1_30 --samples 1000 --repeats 10 --plot", plan_txt)
+
+        # Verify consensus summary formatting includes repeats=5/5.
+        cons_summary = er.format_experiment_summary(
+            "b6_kvm_smt_distinct",
+            {
+                "verdict": "ISOLATION_VERIFIED",
+                "welch_dudect": {"max_abs_welch_t": 1.49},
+                "consensus": {"repeats": 5, "agreement_label": "5/5"},
+            },
+            {"verdict": "ISOLATED_CASE_D", "overlap": {"concurrent_overlap_pct": 0.0005}, "case_d": {"total_transitions": 4952}},
+            {"resolved_timer": "rdtsc"},
+            rc=0,
+        )
+        self.assertIn("repeats=5/5", cons_summary)
+
+        # Mocked 3-repeat calibration & experiment flow writes child _r01.._r03 and invokes aggregators.
+        with tempfile.TemporaryDirectory() as tmp:
+            fake_root = pathlib.Path(tmp)
+            fake_bin = fake_root / "bin"
+            fake_bin.mkdir(parents=True)
+            (fake_bin / "squip_probe").write_text("", encoding="utf-8")
+            (fake_root / "env" / "manifests").mkdir(parents=True)
+            (fake_root / "env" / "manifests" / "environment_audit.json").write_text("{}", encoding="utf-8")
+            cfg = er.load_lab_toml()
+
+            cal_calls: list[tuple[str, dict | None]] = []
+            subproc_cmds: list[list[str]] = []
+
+            def fake_single_cal(_cfg, _args, run_id, emit_plot, extra_meta=None):
+                cal_calls.append((run_id, extra_meta))
+                pdir = fake_root / "data" / "processed" / run_id
+                pdir.mkdir(parents=True, exist_ok=True)
+                (pdir / "calibration_summary.json").write_text(
+                    json.dumps({"detected_knee_n_muls": 23, "expected_zen3_knee_match": True}),
+                    encoding="utf-8",
+                )
+                return 0
+
+            def fake_subproc_run(cmd, **_kw):
+                subproc_cmds.append(list(cmd))
+                if "aggregate-calibrations" in cmd:
+                    out_j = pathlib.Path(cmd[cmd.index("--out-json") + 1])
+                    out_j.parent.mkdir(parents=True, exist_ok=True)
+                    out_j.write_text(
+                        json.dumps({"detected_knee_n_muls": 23, "expected_zen3_knee_match": True, "consensus": {"agreement_label": "3/3"}}),
+                        encoding="utf-8",
+                    )
+                elif "--aggregate" in cmd:
+                    out_j = pathlib.Path(cmd[cmd.index("--report-json") + 1])
+                    out_j.parent.mkdir(parents=True, exist_ok=True)
+                    out_j.write_text(
+                        json.dumps({"verdict": "ISOLATED_CASE_D", "exit_code": 0, "overlap": {"concurrent_overlap_pct": 0.0005}, "case_d": {"total_transitions": 4950}}),
+                        encoding="utf-8",
+                    )
+                elif "aggregate-evals" in cmd:
+                    out_j = pathlib.Path(cmd[cmd.index("--out-json") + 1])
+                    out_j.parent.mkdir(parents=True, exist_ok=True)
+                    out_j.write_text(
+                        json.dumps({"verdict": "ISOLATION_VERIFIED", "exit_code": 0, "welch_dudect": {"max_abs_welch_t": 1.3}, "consensus": {"repeats": 3, "agreement_label": "3/3"}}),
+                        encoding="utf-8",
+                    )
+                return mock.Mock(returncode=0)
+
+            exp_calls: list[tuple[str, dict | None]] = []
+
+            def fake_single_exp(_cfg, _args, run_id, emit_plot, extra_meta=None):
+                exp_calls.append((run_id, extra_meta))
+                rdir = fake_root / "data" / "raw" / "local_runs" / run_id
+                pdir = fake_root / "data" / "processed" / run_id
+                rdir.mkdir(parents=True, exist_ok=True)
+                pdir.mkdir(parents=True, exist_ok=True)
+                (rdir / "manifest.json").write_text(json.dumps({"metadata": {"resolved_timer": "rdtsc"}}), encoding="utf-8")
+                (pdir / "eval.json").write_text(json.dumps({"verdict": "ISOLATION_VERIFIED", "exit_code": 0}), encoding="utf-8")
+                (pdir / "overlap_report.json").write_text(json.dumps({"verdict": "ISOLATED_CASE_D", "exit_code": 0}), encoding="utf-8")
+                return 0
+
+            with (
+                mock.patch.object(er, "REPO_ROOT", fake_root),
+                mock.patch.object(er, "_require_debian_gate", return_value=True),
+                mock.patch.object(er, "_check_native_slice_cpus", return_value=True),
+                mock.patch.object(er, "_run_single_calibration", side_effect=fake_single_cal),
+                mock.patch.object(er, "_run_single_experiment", side_effect=fake_single_exp),
+                mock.patch.object(er.subprocess, "run", side_effect=fake_subproc_run),
+                mock.patch.object(er.time, "sleep"),
+                contextlib.redirect_stdout(io.StringIO()),
+            ):
+                rc_c = er.cmd_run_calibration(
+                    cfg,
+                    parser.parse_args(["run-calibration", "--run-id", "b1_test", "--repeats", "3", "--cooldown-sec", "0", "--plot"]),
+                )
+                rc_e = er.cmd_run_experiment(
+                    cfg,
+                    parser.parse_args(
+                        [
+                            "run-experiment",
+                            "--run-id",
+                            "b6_test",
+                            "--regime",
+                            "kvm",
+                            "--policy",
+                            "distinct_cookies",
+                            "--repeats",
+                            "3",
+                            "--cooldown-sec",
+                            "0",
+                            "--with-trace",
+                            "--plot",
+                        ]
+                    ),
+                )
+
+            self.assertEqual(rc_c, 0)
+            self.assertEqual(rc_e, 0)
+            self.assertEqual([c[0] for c in cal_calls], ["b1_test_r01", "b1_test_r02", "b1_test_r03"])
+            self.assertEqual(cal_calls[1][1], {"parent_run_id": "b1_test", "repeat_index": 2, "repeats_total": 3})
+            self.assertEqual([e[0] for e in exp_calls], ["b6_test_r01", "b6_test_r02", "b6_test_r03"])
+            self.assertTrue(any("aggregate-calibrations" in cmd and "--plot" in cmd for cmd in subproc_cmds))
+            self.assertTrue(any("--aggregate" in cmd and "--copy-representative-intervals" in cmd for cmd in subproc_cmds))
+            self.assertTrue(any("aggregate-evals" in cmd and "--out-repeats-csv" in cmd for cmd in subproc_cmds))
+
 
 if __name__ == "__main__":
     unittest.main()

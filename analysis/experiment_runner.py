@@ -547,14 +547,20 @@ def cmd_sync_guests(cfg: dict) -> int:
     return EXIT_PASS
 
 
-def cmd_run_calibration(cfg: dict, args: argparse.Namespace) -> int:
+def _run_single_calibration(
+    cfg: dict,
+    args: argparse.Namespace,
+    run_id: str,
+    emit_plot: bool,
+    extra_meta: Optional[dict] = None,
+) -> int:
     if not _require_debian_gate():
         return EXIT_INCONCLUSIVE
     cpu_id = int(args.cpu if args.cpu is not None else cfg["cpu"]["victim_primary"])
     if not _check_native_slice_cpus(cfg, {cpu_id}):
         return EXIT_INCONCLUSIVE
 
-    run_dir = REPO_ROOT / "data" / "raw" / "local_runs" / args.run_id
+    run_dir = REPO_ROOT / "data" / "raw" / "local_runs" / run_id
     run_dir.mkdir(parents=True, exist_ok=True)
     cal_csv = run_dir / "calibration_n1_30.csv"
     probe_bin = REPO_ROOT / "bin" / "squip_probe"
@@ -581,17 +587,17 @@ def cmd_run_calibration(cfg: dict, args: argparse.Namespace) -> int:
             str(cal_csv),
         ]
     )
-    seal_run_dir(
-        run_dir,
-        {
-            "experiment": "B1_alu1_calibration",
-            "cpu": cpu_id,
-            "timer": args.timer,
-            "samples_per_n": args.samples,
-        },
-    )
+    meta = {
+        "experiment": "B1_alu1_calibration",
+        "cpu": cpu_id,
+        "timer": args.timer,
+        "samples_per_n": args.samples,
+    }
+    if extra_meta:
+        meta.update(extra_meta)
+    seal_run_dir(run_dir, meta)
 
-    out_dir = REPO_ROOT / "data" / "processed" / args.run_id
+    out_dir = REPO_ROOT / "data" / "processed" / run_id
     out_dir.mkdir(parents=True, exist_ok=True)
     cal_json = out_dir / "calibration_summary.json"
     cmd = [
@@ -605,17 +611,81 @@ def cmd_run_calibration(cfg: dict, args: argparse.Namespace) -> int:
         "--out-csv",
         str(out_dir / "calibration_summary.csv"),
     ]
-    if args.plot:
+    if emit_plot:
         cmd.extend(["--plot", str(REPO_ROOT / "figures" / "alu1_knee.pdf")])
     rc = subprocess.run(cmd, check=False).returncode
     if cal_json.is_file():
         cal_data = json.loads(cal_json.read_text(encoding="utf-8"))
         print(
-            f"Summary: run_id={args.run_id} | exit={rc} | "
+            f"Summary: run_id={run_id} | exit={rc} | "
             f"detected_knee_n_muls={cal_data.get('detected_knee_n_muls')} | "
             f"expected_zen3_knee_match={cal_data.get('expected_zen3_knee_match')}"
         )
     return rc
+
+
+def cmd_run_calibration(cfg: dict, args: argparse.Namespace) -> int:
+    if args.repeats < 1:
+        print(f"ERROR: --repeats must be >= 1 (got {args.repeats}).", file=sys.stderr)
+        return EXIT_INCONCLUSIVE
+    if args.cooldown_sec < 0.0:
+        print(f"ERROR: --cooldown-sec must be >= 0 (got {args.cooldown_sec}).", file=sys.stderr)
+        return EXIT_INCONCLUSIVE
+    if args.repeats == 1:
+        return _run_single_calibration(cfg, args, args.run_id, emit_plot=bool(args.plot))
+
+    if not _require_debian_gate():
+        return EXIT_INCONCLUSIVE
+    cpu_id = int(args.cpu if args.cpu is not None else cfg["cpu"]["victim_primary"])
+    if not _check_native_slice_cpus(cfg, {cpu_id}):
+        return EXIT_INCONCLUSIVE
+
+    cal_jsons: list[pathlib.Path] = []
+    for rep in range(1, args.repeats + 1):
+        child_id = f"{args.run_id}_r{rep:02d}"
+        rc = _run_single_calibration(
+            cfg,
+            args,
+            child_id,
+            emit_plot=False,
+            extra_meta={
+                "parent_run_id": args.run_id,
+                "repeat_index": rep,
+                "repeats_total": args.repeats,
+            },
+        )
+        cal_json = REPO_ROOT / "data" / "processed" / child_id / "calibration_summary.json"
+        if rc != EXIT_PASS or not cal_json.is_file():
+            return rc if rc != EXIT_PASS else EXIT_INCONCLUSIVE
+        cal_jsons.append(cal_json)
+        if rep < args.repeats and args.cooldown_sec > 0.0:
+            time.sleep(args.cooldown_sec)
+
+    out_dir = REPO_ROOT / "data" / "processed" / args.run_id
+    out_dir.mkdir(parents=True, exist_ok=True)
+    cons_json = out_dir / "calibration_summary.json"
+    agg_cmd = [
+        sys.executable,
+        str(REPO_ROOT / "analysis" / "contention_analyzer.py"),
+        "aggregate-calibrations",
+        *[arg for p in cal_jsons for arg in ("--cal-json", str(p))],
+        "--out-json",
+        str(cons_json),
+        "--out-csv",
+        str(out_dir / "calibration_summary.csv"),
+    ]
+    if args.plot:
+        agg_cmd.extend(["--plot", str(REPO_ROOT / "figures" / "alu1_knee.pdf")])
+    agg_rc = subprocess.run(agg_cmd, check=False).returncode
+    if cons_json.is_file():
+        cal_data = json.loads(cons_json.read_text(encoding="utf-8"))
+        agree = (cal_data.get("consensus") or {}).get("agreement_label", "n/a")
+        print(
+            f"Summary: run_id={args.run_id} | exit={agg_rc} | repeats={agree} | "
+            f"detected_knee_n_muls={cal_data.get('detected_knee_n_muls')} | "
+            f"expected_zen3_knee_match={cal_data.get('expected_zen3_knee_match')}"
+        )
+    return agg_rc
 
 
 def format_experiment_summary(
@@ -633,6 +703,9 @@ def format_experiment_summary(
     vet = ((eval_data or {}).get("alignment_diagnostics") or {}).get("victim_equal_time_check") or {}
     vet_t = vet.get("max_abs_welch_t")
     parts = [f"run_id={run_id}", f"exit={rc}", f"verdict={verdict}", f"timer={timer}"]
+    cons_blk = (eval_data or {}).get("consensus")
+    if isinstance(cons_blk, dict) and cons_blk.get("agreement_label"):
+        parts.append(f"repeats={cons_blk['agreement_label']}")
     if max_t is not None:
         parts.append(f"max|t|={max_t}")
     if vet_t is not None:
@@ -655,7 +728,13 @@ def format_experiment_summary(
     return "Summary: " + " | ".join(parts)
 
 
-def cmd_run_experiment(cfg: dict, args: argparse.Namespace) -> int:
+def _run_single_experiment(
+    cfg: dict,
+    args: argparse.Namespace,
+    run_id: str,
+    emit_plot: bool,
+    extra_meta: Optional[dict] = None,
+) -> int:
     if not _require_debian_gate():
         return EXIT_INCONCLUSIVE
     if args.regime == "native" and args.policy == "scope_thread":
@@ -671,8 +750,8 @@ def cmd_run_experiment(cfg: dict, args: argparse.Namespace) -> int:
     if args.regime == "native" and not _check_native_slice_cpus(cfg, {victim_cpu, observer_cpu}):
         return EXIT_INCONCLUSIVE
 
-    run_dir = REPO_ROOT / "data" / "raw" / "local_runs" / args.run_id
-    proc_dir = REPO_ROOT / "data" / "processed" / args.run_id
+    run_dir = REPO_ROOT / "data" / "raw" / "local_runs" / run_id
+    proc_dir = REPO_ROOT / "data" / "processed" / run_id
     run_dir.mkdir(parents=True, exist_ok=True)
     proc_dir.mkdir(parents=True, exist_ok=True)
 
@@ -1048,6 +1127,8 @@ def cmd_run_experiment(cfg: dict, args: argparse.Namespace) -> int:
         "observer_core_forceidle_delta_ms": o_fi_delta,
         "clock_sync": clock_sync_meta,
     }
+    if extra_meta:
+        manifest_meta.update(extra_meta)
     seal_run_dir(run_dir, manifest_meta)
 
     overlap_data: Optional[dict] = None
@@ -1076,13 +1157,13 @@ def cmd_run_experiment(cfg: dict, args: argparse.Namespace) -> int:
             "--report-json",
             str(overlap_json_path),
         ]
-        if args.plot:
+        if emit_plot:
             tr_cmd.extend(["--plot", str(REPO_ROOT / "figures" / "forced_idle_overlap.pdf")])
         tr_rc = subprocess.run(tr_cmd, check=False).returncode
         if overlap_json_path.is_file():
             overlap_data = json.loads(overlap_json_path.read_text(encoding="utf-8"))
         if args.policy == "distinct_cookies" and tr_rc != EXIT_PASS:
-            print(format_experiment_summary(args.run_id, None, overlap_data, manifest_meta, tr_rc))
+            print(format_experiment_summary(run_id, None, overlap_data, manifest_meta, tr_rc))
             return tr_rc
         if args.policy == "scope_thread" and tr_rc != EXIT_VIOLATION:
             print(
@@ -1122,11 +1203,11 @@ def cmd_run_experiment(cfg: dict, args: argparse.Namespace) -> int:
     ]
     if args.allow_unequal_victim_time:
         an_cmd.append("--allow-unequal-victim-time")
-    if args.plot:
+    if emit_plot:
         an_cmd.extend(["--plot", str(REPO_ROOT / "figures" / "dudect_welch.pdf")])
     an_rc = subprocess.run(an_cmd, check=False).returncode
     eval_data = json.loads(eval_json_path.read_text(encoding="utf-8")) if eval_json_path.is_file() else None
-    print(format_experiment_summary(args.run_id, eval_data, overlap_data, manifest_meta, an_rc))
+    print(format_experiment_summary(run_id, eval_data, overlap_data, manifest_meta, an_rc))
     if eval_data and eval_data.get("verdict") == "INCONCLUSIVE_VICTIM_TIMING_LEAK":
         cause_note = (
             "In unisolated SMT runs this can occur from symmetric ALU1 contention slowing Victim Class 1."
@@ -1142,6 +1223,113 @@ def cmd_run_experiment(cfg: dict, args: argparse.Namespace) -> int:
             f"--out-json {eval_json_path}",
             file=sys.stderr,
         )
+    return an_rc
+
+
+def cmd_run_experiment(cfg: dict, args: argparse.Namespace) -> int:
+    if args.repeats < 1:
+        print(f"ERROR: --repeats must be >= 1 (got {args.repeats}).", file=sys.stderr)
+        return EXIT_INCONCLUSIVE
+    if args.cooldown_sec < 0.0:
+        print(f"ERROR: --cooldown-sec must be >= 0 (got {args.cooldown_sec}).", file=sys.stderr)
+        return EXIT_INCONCLUSIVE
+    if args.repeats == 1:
+        return _run_single_experiment(cfg, args, args.run_id, emit_plot=bool(args.plot))
+
+    if not _require_debian_gate():
+        return EXIT_INCONCLUSIVE
+    if args.regime == "native" and args.policy == "scope_thread":
+        print(
+            "ERROR: --policy scope_thread requires multi-threaded KVM/QEMU guests (native probe/victim are single-threaded).",
+            file=sys.stderr,
+        )
+        return EXIT_INCONCLUSIVE
+    cpu_cfg = cfg["cpu"]
+    victim_cpu = int(cpu_cfg["victim_primary"])
+    observer_cpu = int(cpu_cfg["observer_presets"][args.topology])
+    if args.regime == "native" and not _check_native_slice_cpus(cfg, {victim_cpu, observer_cpu}):
+        return EXIT_INCONCLUSIVE
+
+    eval_paths: list[pathlib.Path] = []
+    overlap_paths: list[pathlib.Path] = []
+    last_manifest_meta: Optional[dict] = None
+    for rep in range(1, args.repeats + 1):
+        child_id = f"{args.run_id}_r{rep:02d}"
+        rc = _run_single_experiment(
+            cfg,
+            args,
+            child_id,
+            emit_plot=False,
+            extra_meta={
+                "parent_run_id": args.run_id,
+                "repeat_index": rep,
+                "repeats_total": args.repeats,
+            },
+        )
+        child_proc = REPO_ROOT / "data" / "processed" / child_id
+        child_eval = child_proc / "eval.json"
+        child_ov = child_proc / "overlap_report.json"
+        child_man = REPO_ROOT / "data" / "raw" / "local_runs" / child_id / "manifest.json"
+        if child_man.is_file():
+            last_manifest_meta = json.loads(child_man.read_text(encoding="utf-8")).get("metadata")
+        if not child_eval.is_file():
+            return rc if rc != EXIT_PASS else EXIT_INCONCLUSIVE
+        if args.with_trace and not child_ov.is_file():
+            return rc if rc != EXIT_PASS else EXIT_INCONCLUSIVE
+        eval_paths.append(child_eval)
+        if args.with_trace:
+            overlap_paths.append(child_ov)
+        if rep < args.repeats and args.cooldown_sec > 0.0:
+            time.sleep(args.cooldown_sec)
+
+    cons_proc = REPO_ROOT / "data" / "processed" / args.run_id
+    cons_proc.mkdir(parents=True, exist_ok=True)
+    cons_overlap_data: Optional[dict] = None
+    cons_ov_json = cons_proc / "overlap_report.json"
+    if args.with_trace:
+        tr_agg_cmd = [
+            sys.executable,
+            str(REPO_ROOT / "analysis" / "trace_overlap_verifier.py"),
+            *[arg for p in overlap_paths for arg in ("--aggregate", str(p))],
+            "--copy-representative-intervals",
+            str(cons_proc / "sched_intervals.csv"),
+            "--report-json",
+            str(cons_ov_json),
+        ]
+        if args.plot:
+            tr_agg_cmd.extend(["--plot", str(REPO_ROOT / "figures" / "forced_idle_overlap.pdf")])
+        tr_rc = subprocess.run(tr_agg_cmd, check=False).returncode
+        if cons_ov_json.is_file():
+            cons_overlap_data = json.loads(cons_ov_json.read_text(encoding="utf-8"))
+        if args.policy == "distinct_cookies" and tr_rc != EXIT_PASS:
+            print(format_experiment_summary(args.run_id, None, cons_overlap_data, last_manifest_meta, tr_rc))
+            return tr_rc
+        if args.policy == "scope_thread" and tr_rc != EXIT_VIOLATION:
+            print(
+                f"ERROR: Expected consensus trace overlap violation (exit 1) under --scope thread, got exit {tr_rc}.",
+                file=sys.stderr,
+            )
+            return EXIT_INCONCLUSIVE
+        if tr_rc == EXIT_INCONCLUSIVE:
+            return EXIT_INCONCLUSIVE
+
+    cons_eval_json = cons_proc / "eval.json"
+    agg_cmd = [
+        sys.executable,
+        str(REPO_ROOT / "analysis" / "contention_analyzer.py"),
+        "aggregate-evals",
+        *[arg for p in eval_paths for arg in ("--eval", str(p))],
+        *[arg for p in overlap_paths for arg in ("--overlap", str(p))],
+        "--out-json",
+        str(cons_eval_json),
+        "--out-repeats-csv",
+        str(cons_proc / "repeats_summary.csv"),
+    ]
+    if args.plot:
+        agg_cmd.extend(["--plot", str(REPO_ROOT / "figures" / "dudect_welch.pdf")])
+    an_rc = subprocess.run(agg_cmd, check=False).returncode
+    cons_eval_data = json.loads(cons_eval_json.read_text(encoding="utf-8")) if cons_eval_json.is_file() else None
+    print(format_experiment_summary(args.run_id, cons_eval_data, cons_overlap_data, last_manifest_meta, an_rc))
     return an_rc
 
 
@@ -1161,8 +1349,8 @@ def cmd_run_perf_policies(cfg: dict, args: argparse.Namespace) -> int:
     if not _check_native_slice_cpus(cfg, needed):
         return EXIT_INCONCLUSIVE
 
-    run_dir = REPO_ROOT / "data" / "raw" / "local_runs" / args.run_id
-    proc_dir = REPO_ROOT / "data" / "processed" / args.run_id
+    run_dir = REPO_ROOT / "data" / "raw" / "local_runs" / run_id
+    proc_dir = REPO_ROOT / "data" / "processed" / run_id
     run_dir.mkdir(parents=True, exist_ok=True)
     proc_dir.mkdir(parents=True, exist_ok=True)
 
@@ -1296,45 +1484,48 @@ def cmd_run_perf_policies(cfg: dict, args: argparse.Namespace) -> int:
     return rc
 
 
-def cmd_plan_suite(cfg: dict) -> int:
+def cmd_plan_suite(cfg: dict, repeats: int = 10) -> int:
     """Print the ordered bare-metal Debian 13 (Trixie) experiment & synthesis sequence."""
     slice_name = cfg["cpu"]["experimental_slice"]
     wrap = (
         f'sudo systemd-run --quiet --scope --slice={slice_name} --same-dir -- '
         'setpriv --reuid="$(id -u)" --regid="$(id -g)" --init-groups --reset-env --'
     )
+    rep_flags = f"--repeats {repeats} --window-agg mean --compress-raw"
     steps = [
         "# Host provisioning & preflight audit (once on headless Debian 13)",
         "make preflight && make vms-build",
         "",
-        "# Native CPU experiments",
-        f"{wrap} python3 analysis/experiment_runner.py run-calibration --run-id b1_calibration_n1_30 --samples 1000 --plot",
-        f"{wrap} python3 analysis/experiment_runner.py run-experiment --run-id b2_native_unisolated --regime native --topology smt --policy unisolated",
-        f"{wrap} python3 analysis/experiment_runner.py run-experiment --run-id b3_native_distinct --regime native --topology smt --policy distinct_cookies",
+        f"# Native CPU experiments ({repeats}-run consensus for B1-B3; 30 repeats for B9)",
+        f"{wrap} python3 analysis/experiment_runner.py run-calibration --run-id b1_calibration_n1_30 --samples 1000 --repeats {repeats} --plot",
+        f"{wrap} python3 analysis/experiment_runner.py run-experiment --run-id b2_native_unisolated --regime native --topology smt --policy unisolated {rep_flags} --allow-unequal-victim-time",
+        f"{wrap} python3 analysis/experiment_runner.py run-experiment --run-id b3_native_distinct --regime native --topology smt --policy distinct_cookies {rep_flags}",
         f"{wrap} python3 analysis/experiment_runner.py run-perf-policies --run-id b9_perf_4policy --repeats 30 --plot",
         "",
-        "# KVM/QEMU cross-VM experiments",
+        f"# KVM/QEMU cross-VM experiments ({repeats}-run consensus for B4-B8b)",
         "make vms-start TOPO=smt SMP=1 && python3 analysis/experiment_runner.py sync-guests",
-        "python3 analysis/experiment_runner.py run-experiment --run-id b4_kvm_smt_unisolated --regime kvm --topology smt --smp 1 --policy unisolated --with-trace",
-        "python3 analysis/experiment_runner.py run-experiment --run-id b5_kvm_h1_scope_thread --regime kvm --topology smt --smp 1 --policy scope_thread --with-trace",
-        "python3 analysis/experiment_runner.py run-experiment --run-id b6_kvm_smt_distinct --regime kvm --topology smt --smp 1 --policy distinct_cookies --with-trace --plot",
+        f"python3 analysis/experiment_runner.py run-experiment --run-id b4_kvm_smt_unisolated --regime kvm --topology smt --smp 1 --policy unisolated {rep_flags} --allow-unequal-victim-time --with-trace",
+        f"python3 analysis/experiment_runner.py run-experiment --run-id b5_kvm_h1_scope_thread --regime kvm --topology smt --smp 1 --policy scope_thread {rep_flags} --with-trace",
+        f"python3 analysis/experiment_runner.py run-experiment --run-id b6_kvm_smt_distinct --regime kvm --topology smt --smp 1 --policy distinct_cookies {rep_flags} --with-trace --plot",
         "make vms-stop",
         "",
         "make vms-start TOPO=smt SMP=2 && python3 analysis/experiment_runner.py sync-guests",
-        "python3 analysis/experiment_runner.py run-experiment --run-id b7_kvm_smt_2vcpu --regime kvm --topology smt --smp 2 --policy distinct_cookies --with-trace",
+        f"python3 analysis/experiment_runner.py run-experiment --run-id b7_kvm_smt_2vcpu --regime kvm --topology smt --smp 2 --policy distinct_cookies {rep_flags} --with-trace",
         "make vms-stop",
         "",
         "make vms-start TOPO=same_l3 SMP=1 && python3 analysis/experiment_runner.py sync-guests",
-        "python3 analysis/experiment_runner.py run-experiment --run-id b8a_kvm_same_l3 --regime kvm --topology same_l3 --smp 1 --policy unisolated",
+        f"python3 analysis/experiment_runner.py run-experiment --run-id b8a_kvm_same_l3 --regime kvm --topology same_l3 --smp 1 --policy unisolated {rep_flags}",
         "make vms-stop",
         "",
         "make vms-start TOPO=cross_ccx SMP=1 && python3 analysis/experiment_runner.py sync-guests",
-        "python3 analysis/experiment_runner.py run-experiment --run-id b8b_kvm_cross_ccx --regime kvm --topology cross_ccx --smp 1 --policy unisolated",
+        f"python3 analysis/experiment_runner.py run-experiment --run-id b8b_kvm_cross_ccx --regime kvm --topology cross_ccx --smp 1 --policy unisolated {rep_flags}",
         "make vms-stop",
         "",
         "# Cross-run synthesis & overlaid plots",
         "python3 analysis/contention_analyzer.py meta-summary --secondary-dir data/raw/secondary --out-csv data/processed/secondary_meta_summary.csv --plot figures/secondary_channels.pdf",
         'python3 analysis/contention_analyzer.py compare-runs --run "B2 Native Unisolated=data/processed/b2_native_unisolated/eval.json" --run "B3 Native PR_SCHED_CORE=data/processed/b3_native_distinct/eval.json" --run "B4 KVM Unisolated=data/processed/b4_kvm_smt_unisolated/eval.json" --overlap "B4 KVM Unisolated=data/processed/b4_kvm_smt_unisolated/overlap_report.json" --run "B5 KVM H1 (--scope thread)=data/processed/b5_kvm_h1_scope_thread/eval.json" --overlap "B5 KVM H1 (--scope thread)=data/processed/b5_kvm_h1_scope_thread/overlap_report.json" --run "B6 KVM PR_SCHED_CORE=data/processed/b6_kvm_smt_distinct/eval.json" --overlap "B6 KVM PR_SCHED_CORE=data/processed/b6_kvm_smt_distinct/overlap_report.json" --run "B7 KVM 2-vCPU=data/processed/b7_kvm_smt_2vcpu/eval.json" --overlap "B7 KVM 2-vCPU=data/processed/b7_kvm_smt_2vcpu/overlap_report.json" --run "B8a KVM Same-L3=data/processed/b8a_kvm_same_l3/eval.json" --run "B8b KVM Cross-CCX=data/processed/b8b_kvm_cross_ccx/eval.json" --out-csv data/processed/experiment_summary.csv --out-full-csv data/processed/experiment_full_metrics.csv --out-md data/processed/experiment_summary.md --plot figures/dudect_welch.pdf',
+        "python3 analysis/infographic_generator.py experiment-dashboard --calibration-json data/processed/b1_calibration_n1_30/calibration_summary.json --overlap-json data/processed/b6_kvm_smt_distinct/overlap_report.json --unisolated-json data/processed/b4_kvm_smt_unisolated/eval.json --isolated-json data/processed/b6_kvm_smt_distinct/eval.json --perf-csv data/raw/local_runs/b9_perf_4policy/perf_policies.csv --out-pdf figures/experiment_dashboard.pdf --out-svg docs/figures/experiment_dashboard.svg",
+        "python3 analysis/infographic_generator.py timeline-comparison --broken-intervals data/processed/b5_kvm_h1_scope_thread/sched_intervals.csv --broken-report data/processed/b5_kvm_h1_scope_thread/overlap_report.json --isolated-intervals data/processed/b6_kvm_smt_distinct/sched_intervals.csv --isolated-report data/processed/b6_kvm_smt_distinct/overlap_report.json --out-pdf figures/h1_vs_isolated_timeline.pdf --out-svg docs/figures/h1_vs_isolated_timeline.svg",
     ]
     print("\n".join(steps))
     return EXIT_PASS
@@ -1347,7 +1538,8 @@ def build_arg_parser() -> argparse.ArgumentParser:
     ps = sub.add_parser("seal-run", help="Generate SHA-256 manifest.json in a local_runs/<run_id> folder.")
     ps.add_argument("--run-dir", required=True)
 
-    sub.add_parser("plan-suite", help="Print ordered bare-metal Debian 13 experiment execution sequence.")
+    pps = sub.add_parser("plan-suite", help="Print ordered bare-metal Debian 13 experiment execution sequence.")
+    pps.add_argument("--repeats", type=int, default=10, help="Independent repeats per B1-B8b experiment (default 10).")
 
     sub.add_parser("sync-guests", help="[Debian] Sync and compile squip_probe, victim_workload & ptp_sync in VMs.")
 
@@ -1356,6 +1548,8 @@ def build_arg_parser() -> argparse.ArgumentParser:
     pc.add_argument("--samples", type=int, default=1000)
     pc.add_argument("--timer", choices=["auto", "rdpru", "rdtsc"], default="auto")
     pc.add_argument("--cpu", type=int)
+    pc.add_argument("--repeats", type=int, default=1, help="Number of independent repeat captures (default 1).")
+    pc.add_argument("--cooldown-sec", type=float, default=1.0, help="Cooldown seconds between repeats (default 1.0).")
     pc.add_argument("--plot", action="store_true")
 
     pe = sub.add_parser("run-experiment", help="[Debian] Run paired experiment with trace & leakage analysis.")
@@ -1370,6 +1564,8 @@ def build_arg_parser() -> argparse.ArgumentParser:
     pe.add_argument("--class1-iters", type=int)
     pe.add_argument("--guard-frac", type=float)
     pe.add_argument("--window-agg", choices=["median", "mean"], default="median")
+    pe.add_argument("--repeats", type=int, default=1, help="Number of independent repeat captures (default 1).")
+    pe.add_argument("--cooldown-sec", type=float, default=1.0, help="Cooldown seconds between repeats (default 1.0).")
     pe.add_argument("--allow-ssh-clock-fallback", action="store_true")
     pe.add_argument("--allow-unequal-victim-time", action="store_true")
     pe.add_argument("--compress-raw", action="store_true")
@@ -1396,7 +1592,7 @@ def main(argv: Optional[list[str]] = None) -> int:
     cfg = load_lab_toml()
     try:
         if args.cmd == "plan-suite":
-            return cmd_plan_suite(cfg)
+            return cmd_plan_suite(cfg, repeats=args.repeats)
         if args.cmd == "sync-guests":
             return cmd_sync_guests(cfg)
         if args.cmd == "run-calibration":

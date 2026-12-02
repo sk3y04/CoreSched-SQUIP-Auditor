@@ -270,9 +270,20 @@ def run_experiment_dashboard(
     xs_a = [pt["n_muls"] for pt in pts]
     meds_a = [pt["median_aperf"] for pt in pts]
     ax_a.plot(xs_a, meds_a, marker="o", markersize=3.5, color="#1d4ed8", label="Median delta_aperf")
+    cal_cons = cal.get("consensus")
+    if pts and "min_median_aperf" in pts[0] and "max_median_aperf" in pts[0]:
+        mins_a = [pt["min_median_aperf"] for pt in pts]
+        maxs_a = [pt["max_median_aperf"] for pt in pts]
+        n_cal = cal_cons.get("repeats", 1) if isinstance(cal_cons, dict) else 1
+        if any(hi > lo for lo, hi in zip(mins_a, maxs_a)):
+            ax_a.fill_between(xs_a, mins_a, maxs_a, color="#93c5fd", alpha=0.32, label=f"Min–max (n={n_cal})")
     knee = cal.get("detected_knee_n_muls")
     if knee is not None:
-        ax_a.axvline(knee, color="#dc2626", linestyle="--", label=f"Stall Knee N={knee}")
+        if isinstance(cal_cons, dict) and cal_cons.get("repeats", 1) > 1:
+            knee_lbl = f"Stall Knee N={knee} ({cal_cons['agreement_label']})"
+        else:
+            knee_lbl = f"Stall Knee N={knee}"
+        ax_a.axvline(knee, color="#dc2626", linestyle="--", label=knee_lbl)
     ax_a.set_xlabel("Dependent imulq Instructions (N)")
     ax_a.set_ylabel("Measured Cycles (delta_aperf)")
     ax_a.set_title("A. Zen 3 ALU1 Saturation Knee (B1 Calibration)", fontsize=10, fontweight="bold")
@@ -286,13 +297,32 @@ def run_experiment_dashboard(
     case_d_blk = ov.get("case_d", {})
     case_d_n = int(case_d_blk.get("total_transitions", 0))
     run_r_n = case_d_blk.get("runnable_preemptions_to_idle")
-    bars_b = ax_b.bar(["Concurrent\nOverlap %", "Forced-Idle\nswapper %"], [ov_pct, fi_pct], color=["#dc2626", "#0f766e"], width=0.52)
+    ov_cons = ov.get("consensus")
+    bar_kw: dict = {"color": ["#dc2626", "#0f766e"], "width": 0.52}
+    if isinstance(ov_cons, dict) and ov_cons.get("repeats", 1) > 1:
+        ov_m = ov_cons.get("metrics", {})
+        ov_s = ov_m.get("concurrent_overlap_pct", {})
+        fi_s = ov_m.get("forced_idle_pct", {})
+        yerr_lo = [
+            max(0.0, ov_pct - float(ov_s.get("min", ov_pct))),
+            max(0.0, fi_pct - float(fi_s.get("min", fi_pct))),
+        ]
+        yerr_hi = [
+            max(0.0, float(ov_s.get("max", ov_pct)) - ov_pct),
+            max(0.0, float(fi_s.get("max", fi_pct)) - fi_pct),
+        ]
+        if any(v > 0.0 for v in yerr_lo + yerr_hi):
+            bar_kw["yerr"] = [yerr_lo, yerr_hi]
+            bar_kw["capsize"] = 4
+    bars_b = ax_b.bar(["Concurrent\nOverlap %", "Forced-Idle\nswapper %"], [ov_pct, fi_pct], **bar_kw)
     b_max = max(ov_pct, fi_pct, 100.0)
     ax_b.text(bars_b[0].get_x() + bars_b[0].get_width() / 2.0, ov_pct + b_max * 0.025, f"{ov_pct:.4f}%", ha="center", va="bottom", fontsize=9, fontweight="bold", color="#b91c1c")
     ax_b.text(bars_b[1].get_x() + bars_b[1].get_width() / 2.0, fi_pct + b_max * 0.025, f"{fi_pct:.2f}%", ha="center", va="bottom", fontsize=9, fontweight="bold", color="#0f766e")
     ax_b.set_ylim(0.0, b_max * 1.16)
     ax_b.set_ylabel("Share of Observation Window (%)")
     b_sub = f"Case D={case_d_n}, {run_r_n} R->swapper" if isinstance(run_r_n, int) else f"Case D={case_d_n}"
+    if isinstance(ov_cons, dict) and ov_cons.get("repeats", 1) > 1:
+        b_sub = f"{b_sub}, {ov_cons['agreement_label']}"
     ax_b.set_title(f"B. x86-tsc Temporal Audit ({b_sub})", fontsize=10, fontweight="bold")
     ax_b.grid(axis="y", alpha=0.25)
 
@@ -305,15 +335,31 @@ def run_experiment_dashboard(
     ):
         curve = ev.get("welch_dudect", {}).get("curve", [])
         if curve:
-            ys = [abs(pt["welch_t"]) for pt in curve]
+            xs_c = [pt["percentile"] * 100.0 for pt in curve]
+            ys = [pt.get("median_abs_welch_t", abs(pt["welch_t"])) for pt in curve]
             peak_y = max(peak_y, max(ys))
+            ev_cons = ev.get("consensus")
+            max_t = ev["welch_dudect"]["max_abs_welch_t"]
+            if isinstance(ev_cons, dict) and ev_cons.get("repeats", 1) > 1:
+                t_stat = ev_cons.get("metrics", {}).get("max_abs_welch_t", {})
+                t_lo = t_stat.get("min", max_t)
+                t_hi = t_stat.get("max", max_t)
+                c_lbl = f"{lbl} (med |t|={max_t:.2f} [{t_lo:.2f}–{t_hi:.2f}], n={ev_cons['repeats']})"
+            else:
+                c_lbl = f"{lbl} (max |t|={max_t:.2f})"
             ax_c.plot(
-                [pt["percentile"] * 100.0 for pt in curve],
+                xs_c,
                 ys,
                 linewidth=1.8,
                 color=col,
-                label=f"{lbl} (max |t|={ev['welch_dudect']['max_abs_welch_t']:.2f})",
+                label=c_lbl,
             )
+            if all("min_abs_welch_t" in pt and "max_abs_welch_t" in pt for pt in curve):
+                mins_c = [float(pt["min_abs_welch_t"]) for pt in curve]
+                maxs_c = [float(pt["max_abs_welch_t"]) for pt in curve]
+                peak_y = max(peak_y, max(maxs_c, default=0.0))
+                if any(hi > lo for lo, hi in zip(mins_c, maxs_c)):
+                    ax_c.fill_between(xs_c, mins_c, maxs_c, color=col, alpha=0.16)
     ax_c.axhline(4.5, color="#111827", linestyle="--", linewidth=1.2, label="Threshold |t| = 4.5")
     if peak_y > 50.0 and hasattr(ax_c, "set_yscale"):
         ax_c.set_yscale("symlog", linthresh=5.0)
@@ -354,18 +400,53 @@ def run_experiment_dashboard(
     return EXIT_PASS
 
 
+def _normalize_path_list(arg: Optional[pathlib.Path | list[pathlib.Path]]) -> list[pathlib.Path]:
+    if arg is None:
+        return []
+    if isinstance(arg, list):
+        return arg
+    return [arg]
+
+
+def _load_multi_run_samples(
+    sample_paths: list[pathlib.Path],
+    label_paths: Optional[list[pathlib.Path]],
+    guard_frac: float,
+    window_agg: str,
+) -> tuple[list[float], list[int], int]:
+    if not sample_paths:
+        raise ValueError("At least one samples CSV path is required.")
+    lbls = label_paths or []
+    if lbls and len(lbls) != len(sample_paths):
+        raise ValueError(
+            f"Number of labels CSVs ({len(lbls)}) must match samples CSVs ({len(sample_paths)})."
+        )
+    x_all: list[float] = []
+    y_all: list[int] = []
+    for idx, s_path in enumerate(sample_paths):
+        l_path = lbls[idx] if lbls else None
+        xv, yv, _ = ca.load_run_samples_with_diagnostics(
+            s_path, l_path, guard_frac=guard_frac, window_agg=window_agg
+        )
+        x_all.extend(xv)
+        y_all.extend(yv)
+    return x_all, y_all, len(sample_paths)
+
+
 def _plot_ecdf_and_hist_pair(
     ax_cdf,
     ax_hist,
-    samples_csv: pathlib.Path,
-    labels_csv: Optional[pathlib.Path],
+    samples_csv: pathlib.Path | list[pathlib.Path],
+    labels_csv: Optional[pathlib.Path | list[pathlib.Path]],
     guard_frac: float,
     window_agg: str,
     prefix_label: str = "",
-) -> dict:
-    """Plot 1x2 ECDF + tail-trimmed histogram onto existing axes; returns distribution diagnostics."""
-    x_vals, y_vals, _ = ca.load_run_samples_with_diagnostics(
-        samples_csv, labels_csv, guard_frac=guard_frac, window_agg=window_agg
+) -> tuple[dict, int]:
+    """Plot 1x2 ECDF + tail-trimmed histogram onto existing axes; returns (diagnostics, n_runs)."""
+    sample_list = _normalize_path_list(samples_csv)
+    label_list = _normalize_path_list(labels_csv)
+    x_vals, y_vals, n_runs = _load_multi_run_samples(
+        sample_list, label_list or None, guard_frac=guard_frac, window_agg=window_agg
     )
     c0 = sorted(x for x, y in zip(x_vals, y_vals) if y == 0)
     c1 = sorted(x for x, y in zip(x_vals, y_vals) if y == 1)
@@ -400,10 +481,15 @@ def _plot_ecdf_and_hist_pair(
     )
     ax_cdf.set_xlabel("Measured Timing")
     ax_cdf.set_ylabel("Empirical CDF F(x)")
+    run_tag = f", n={n_runs} runs" if n_runs > 1 else ""
     ecdf_title = (
-        f"{prefix_label} ECDF (KS D={diag['ks_statistic']:.4f})"
+        f"{prefix_label} ECDF (KS D={diag['ks_statistic']:.4f}{run_tag})"
         if prefix_label
-        else "Empirical Cumulative Distribution (1st–99th pct)"
+        else (
+            f"Empirical Cumulative Distribution (1st–99th pct, n={n_runs} runs)"
+            if n_runs > 1
+            else "Empirical Cumulative Distribution (1st–99th pct)"
+        )
     )
     ax_cdf.set_title(ecdf_title, fontsize=10, fontweight="bold" if prefix_label else "normal")
     ax_cdf.legend(fontsize=8.5)
@@ -431,19 +517,23 @@ def _plot_ecdf_and_hist_pair(
     ax_hist.set_xlabel("Measured Timing")
     ax_hist.set_ylabel("Probability Density")
     hist_title = (
-        f"{prefix_label} Density (Cohen's d={diag['cohens_d']:.4f}, Δmed={diag['median_shift']:+.2f})"
+        f"{prefix_label} Density (Cohen's d={diag['cohens_d']:.4f}, Δmed={diag['median_shift']:+.2f}{run_tag})"
         if prefix_label
-        else "Tail-Trimmed Class Distributions (1st–99th pct)"
+        else (
+            f"Tail-Trimmed Class Distributions (1st–99th pct, n={n_runs} runs)"
+            if n_runs > 1
+            else "Tail-Trimmed Class Distributions (1st–99th pct)"
+        )
     )
     ax_hist.set_title(hist_title, fontsize=10, fontweight="bold" if prefix_label else "normal")
     ax_hist.legend(fontsize=8.5)
     ax_hist.grid(alpha=0.25)
-    return diag
+    return diag, n_runs
 
 
 def run_distribution_panel(
-    samples_csv: pathlib.Path,
-    labels_csv: Optional[pathlib.Path],
+    samples_csv: pathlib.Path | list[pathlib.Path],
+    labels_csv: Optional[pathlib.Path | list[pathlib.Path]],
     guard_frac: float,
     title: str,
     out_pdf: Optional[pathlib.Path],
@@ -451,9 +541,12 @@ def run_distribution_panel(
     window_agg: str = "median",
 ) -> int:
     """Render 1x2 Empirical CDF + tail-trimmed histogram distribution panel with KS D & Cohen's d."""
-    if not samples_csv.exists() or (labels_csv is not None and not labels_csv.exists()):
-        print("ERROR: Input CSV not found.", file=sys.stderr)
-        return EXIT_INCONCLUSIVE
+    sample_list = _normalize_path_list(samples_csv)
+    label_list = _normalize_path_list(labels_csv)
+    for p in sample_list + label_list:
+        if not p.exists():
+            print(f"ERROR: Input CSV not found: {p}", file=sys.stderr)
+            return EXIT_INCONCLUSIVE
 
     import matplotlib
 
@@ -462,16 +555,17 @@ def run_distribution_panel(
 
     fig, (ax_cdf, ax_hist) = plt.subplots(1, 2, figsize=(12.2, 4.8))
     try:
-        diag = _plot_ecdf_and_hist_pair(
-            ax_cdf, ax_hist, samples_csv, labels_csv, guard_frac, window_agg
+        diag, n_runs = _plot_ecdf_and_hist_pair(
+            ax_cdf, ax_hist, sample_list, label_list or None, guard_frac, window_agg
         )
     except ValueError as exc:
         plt.close(fig)
         print(f"ERROR: {exc}", file=sys.stderr)
         return EXIT_INCONCLUSIVE
 
+    run_note = f", n={n_runs} runs" if n_runs > 1 else ""
     fig.suptitle(
-        f"{title} (KS D={diag['ks_statistic']:.4f}, Cohen's d={diag['cohens_d']:.4f})",
+        f"{title} (KS D={diag['ks_statistic']:.4f}, Cohen's d={diag['cohens_d']:.4f}{run_note})",
         fontsize=11.5,
         fontweight="bold",
     )
@@ -482,10 +576,10 @@ def run_distribution_panel(
 
 
 def run_distribution_comparison(
-    unisolated_samples: pathlib.Path,
-    unisolated_labels: Optional[pathlib.Path],
-    isolated_samples: pathlib.Path,
-    isolated_labels: Optional[pathlib.Path],
+    unisolated_samples: pathlib.Path | list[pathlib.Path],
+    unisolated_labels: Optional[pathlib.Path | list[pathlib.Path]],
+    isolated_samples: pathlib.Path | list[pathlib.Path],
+    isolated_labels: Optional[pathlib.Path | list[pathlib.Path]],
     guard_frac: float,
     window_agg: str,
     unisolated_title: str,
@@ -494,8 +588,12 @@ def run_distribution_comparison(
     out_svg: Optional[pathlib.Path],
 ) -> int:
     """Render 2x2 paired Before vs. After PR_SCHED_CORE ECDF + histogram comparison."""
-    for p in (unisolated_samples, unisolated_labels, isolated_samples, isolated_labels):
-        if p is not None and not p.exists():
+    u_samples = _normalize_path_list(unisolated_samples)
+    u_labels = _normalize_path_list(unisolated_labels)
+    i_samples = _normalize_path_list(isolated_samples)
+    i_labels = _normalize_path_list(isolated_labels)
+    for p in u_samples + u_labels + i_samples + i_labels:
+        if not p.exists():
             print(f"ERROR: Input CSV not found: {p}", file=sys.stderr)
             return EXIT_INCONCLUSIVE
 
@@ -509,8 +607,8 @@ def run_distribution_comparison(
         _plot_ecdf_and_hist_pair(
             axes[0][0],
             axes[0][1],
-            unisolated_samples,
-            unisolated_labels,
+            u_samples,
+            u_labels or None,
             guard_frac,
             window_agg,
             prefix_label=unisolated_title,
@@ -518,8 +616,8 @@ def run_distribution_comparison(
         _plot_ecdf_and_hist_pair(
             axes[1][0],
             axes[1][1],
-            isolated_samples,
-            isolated_labels,
+            i_samples,
+            i_labels or None,
             guard_frac,
             window_agg,
             prefix_label=isolated_title,
@@ -638,12 +736,18 @@ def run_timeline_comparison(
         run_r = case_d_blk.get("runnable_preemptions_to_idle")
         r_note = f", {run_r} R->swapper" if isinstance(run_r, int) else ""
         verdict = rep.get("verdict", "")
+        cons = rep.get("consensus")
+        cons_note = (
+            f", {cons['agreement_label']}"
+            if isinstance(cons, dict) and cons.get("repeats", 1) > 1
+            else ""
+        )
         ax.set_xlim(0.0, span_ms)
         ax.set_ylim(-0.55, 1.55)
         ax.set_yticks([0, 1])
         ax.set_yticklabels([f"CPU {v_cpu} (Victim)", f"CPU {o_cpu} (Observer)"], fontsize=9)
         ax.set_title(
-            f"{panel_title} — Overlap: {ov_pct:.4f}% | Forced-Idle: {fi_pct:.2f}% | Case D: {case_d_n}{r_note} ({verdict})",
+            f"{panel_title} — Overlap: {ov_pct:.4f}% | Forced-Idle: {fi_pct:.2f}% | Case D: {case_d_n}{r_note} ({verdict}{cons_note})",
             fontsize=9.8,
             fontweight="bold",
         )
@@ -688,8 +792,8 @@ def build_arg_parser() -> argparse.ArgumentParser:
     pb.add_argument("--out-svg")
 
     pd = sub.add_parser("distribution-panel", help="Render 1x2 ECDF + histogram distribution comparison.")
-    pd.add_argument("--samples-csv", required=True)
-    pd.add_argument("--labels-csv")
+    pd.add_argument("--samples-csv", action="append", required=True, help="Samples CSV (repeatable across runs).")
+    pd.add_argument("--labels-csv", action="append", default=[], help="Matching victim labels CSV (repeatable).")
     pd.add_argument("--guard-frac", type=float, default=0.0)
     pd.add_argument(
         "--window-agg",
@@ -705,10 +809,10 @@ def build_arg_parser() -> argparse.ArgumentParser:
         "distribution-comparison",
         help="Render 2x2 paired Before vs. After PR_SCHED_CORE ECDF + histogram comparison.",
     )
-    pdc.add_argument("--unisolated-samples", required=True)
-    pdc.add_argument("--unisolated-labels")
-    pdc.add_argument("--isolated-samples", required=True)
-    pdc.add_argument("--isolated-labels")
+    pdc.add_argument("--unisolated-samples", action="append", required=True, help="Unisolated samples CSV (repeatable).")
+    pdc.add_argument("--unisolated-labels", action="append", default=[], help="Unisolated labels CSV (repeatable).")
+    pdc.add_argument("--isolated-samples", action="append", required=True, help="Isolated samples CSV (repeatable).")
+    pdc.add_argument("--isolated-labels", action="append", default=[], help="Isolated labels CSV (repeatable).")
     pdc.add_argument("--guard-frac", type=float, default=0.10)
     pdc.add_argument("--window-agg", choices=["median", "mean"], default="mean")
     pdc.add_argument("--unisolated-title", default="A. KVM Unisolated Control (B4)")
@@ -764,10 +868,10 @@ def main(argv: Optional[list[str]] = None) -> int:
     if args.cmd == "distribution-comparison":
         try:
             return run_distribution_comparison(
-                pathlib.Path(args.unisolated_samples),
-                pathlib.Path(args.unisolated_labels) if args.unisolated_labels else None,
-                pathlib.Path(args.isolated_samples),
-                pathlib.Path(args.isolated_labels) if args.isolated_labels else None,
+                [pathlib.Path(p) for p in args.unisolated_samples],
+                [pathlib.Path(p) for p in args.unisolated_labels] if args.unisolated_labels else None,
+                [pathlib.Path(p) for p in args.isolated_samples],
+                [pathlib.Path(p) for p in args.isolated_labels] if args.isolated_labels else None,
                 args.guard_frac,
                 args.window_agg,
                 args.unisolated_title,
@@ -798,8 +902,8 @@ def main(argv: Optional[list[str]] = None) -> int:
 
     try:
         return run_distribution_panel(
-            pathlib.Path(args.samples_csv),
-            pathlib.Path(args.labels_csv) if args.labels_csv else None,
+            [pathlib.Path(p) for p in args.samples_csv],
+            [pathlib.Path(p) for p in args.labels_csv] if args.labels_csv else None,
             args.guard_frac,
             args.title,
             pathlib.Path(args.out_pdf),

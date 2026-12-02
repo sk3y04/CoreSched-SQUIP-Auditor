@@ -541,6 +541,201 @@ class TestTraceOverlapVerifier(unittest.TestCase):
         self.assertEqual(rep["case_d"]["runnable_preemptions_to_idle"], 2)
         self.assertEqual(rep["case_d"]["voluntary_sleep_to_idle"], 2)
 
+    def test_aggregate_overlap_reports_consensus_and_fail_closed_violation(self) -> None:
+        """Aggregating 5 repeat overlap reports computes medians/IQR/range and fails closed on 1 violation."""
+        import lzma
+        import types
+        from unittest import mock
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_dir = pathlib.Path(tmp)
+            rep_paths: list[pathlib.Path] = []
+            for idx, (ov_pct, fi_pct, cd_tot, r_to_idle, med_ms) in enumerate(
+                [
+                    (0.0004, 99.92, 4940, 2440, 3.9970),
+                    (0.0005, 99.95, 4952, 2452, 3.9979),
+                    (0.0007, 99.94, 4960, 2460, 3.9985),
+                    (0.0006, 99.93, 4950, 2450, 3.9981),
+                    (0.0003, 99.96, 4948, 2448, 3.9975),
+                ],
+                start=1,
+            ):
+                rdir = tmp_dir / f"b6_r{idx:02d}"
+                rdir.mkdir()
+                rp = rdir / "overlap_report.json"
+                rp.write_text(
+                    json.dumps(
+                        {
+                            "schema_version": 1,
+                            "trace_sha256": f"hash{idx}",
+                            "timestamp_mode": "x86-tsc",
+                            "tsc_freq_hz": 3992498000.0,
+                            "victim_cpu": 7,
+                            "observer_cpu": 23,
+                            "env_timing": {"config_hz": 250, "tick_ms": 4.0, "base_slice_ms": 2.8},
+                            "total_window_ns": 9_800_000_000,
+                            "victim_domain_ns": 4_870_000_000,
+                            "observer_domain_ns": 4_930_000_000,
+                            "victim_idle_swapper_ns": 4_930_000_000,
+                            "observer_idle_swapper_ns": 4_870_000_000,
+                            "overlap": {
+                                "concurrent_overlap_ns": int(ov_pct * 100_000),
+                                "concurrent_overlap_pct": ov_pct,
+                                "concurrent_overlap_of_active_pct": ov_pct,
+                                "max_overlap_window_ns": 2500,
+                                "overlap_event_count": 20 + idx,
+                                "threshold_pct": 0.5,
+                            },
+                            "forced_idle": {
+                                "forced_idle_ns": 9_795_000_000,
+                                "forced_idle_pct": fi_pct,
+                                "victim_forced_idle_ns": 4_925_000_000,
+                                "observer_forced_idle_ns": 4_870_000_000,
+                            },
+                            "case_d": {
+                                "total_transitions": cd_tot,
+                                "runnable_preemptions_to_idle": r_to_idle,
+                                "voluntary_sleep_to_idle": 20,
+                            },
+                            "cadence": {
+                                "domain_slice_count": 2480,
+                                "median_slice_ms": med_ms,
+                                "p95_slice_ms": 4.0001,
+                                "expected_tick_ms": 4.0,
+                                "base_slice_ms": 2.8,
+                            },
+                            "verdict": "ISOLATED_CASE_D",
+                            "exit_code": 0,
+                            "limitations": ["test note"],
+                        }
+                    ),
+                    encoding="utf-8",
+                )
+                (rdir / "sched_intervals.csv").write_text(
+                    "cpu,t_in_ns,t_out_ns,duration_ns,pid,comm,domain\n"
+                    f"7,0,4000000,4000000,{100 + idx},CPU 0/KVM,victim\n"
+                    "23,0,4000000,4000000,0,swapper/23,idle_swapper\n",
+                    encoding="utf-8",
+                )
+                rep_paths.append(rp)
+
+            cons_json = tmp_dir / "consensus_overlap.json"
+            rep_iv = tmp_dir / "consensus_intervals.csv"
+            rep_csv = tmp_dir / "overlap_repeats.csv"
+            fig_pdf = tmp_dir / "consensus_overlap.pdf"
+
+            class FakeAx:
+                def broken_barh(self, *_a, **_kw):
+                    pass
+
+                def legend(self, *_a, **_kw):
+                    pass
+
+                def set_xlim(self, *_a, **_kw):
+                    pass
+
+                def set_ylim(self, *_a, **_kw):
+                    pass
+
+                def set_yticks(self, *_a, **_kw):
+                    pass
+
+                def set_yticklabels(self, *_a, **_kw):
+                    pass
+
+                def set_xlabel(self, *_a, **_kw):
+                    pass
+
+                def set_title(self, *_a, **_kw):
+                    pass
+
+                def grid(self, *_a, **_kw):
+                    pass
+
+            class FakeFig:
+                def tight_layout(self):
+                    pass
+
+                def savefig(self, path, format="pdf"):
+                    pathlib.Path(path).write_bytes(b"%PDF-1.4\n%fake\n")
+
+            plt_mod = types.ModuleType("matplotlib.pyplot")
+            plt_mod.subplots = lambda **_kw: (FakeFig(), FakeAx())
+            plt_mod.close = lambda _fig: None
+            patches_mod = types.ModuleType("matplotlib.patches")
+            patches_mod.Patch = lambda **_kw: object()
+            mpl_mod = types.ModuleType("matplotlib")
+            mpl_mod.use = lambda _backend: None
+            mpl_mod.pyplot = plt_mod
+            mpl_mod.patches = patches_mod
+
+            cli_args = [arg for p in rep_paths for arg in ("--aggregate", str(p))] + [
+                "--report-json",
+                str(cons_json),
+                "--copy-representative-intervals",
+                str(rep_iv),
+                "--out-repeats-csv",
+                str(rep_csv),
+                "--plot",
+                str(fig_pdf),
+            ]
+            with mock.patch.dict(
+                sys.modules,
+                {"matplotlib": mpl_mod, "matplotlib.pyplot": plt_mod, "matplotlib.patches": patches_mod},
+            ):
+                rc = tov.main(cli_args)
+            self.assertEqual(rc, 0)
+            cons = json.loads(cons_json.read_text(encoding="utf-8"))
+            self.assertEqual(cons["verdict"], "ISOLATED_CASE_D")
+            self.assertEqual(cons["consensus"]["repeats"], 5)
+            self.assertEqual(cons["consensus"]["agreement_label"], "5/5")
+            self.assertTrue(cons["consensus"]["unanimous"])
+            self.assertEqual(cons["consensus"]["representative_repeat"], "b6_r02")
+            self.assertAlmostEqual(cons["overlap"]["concurrent_overlap_pct"], 0.0005, places=6)
+            self.assertEqual(cons["case_d"]["total_transitions"], 4950)
+            self.assertTrue(rep_iv.is_file())
+            self.assertIn("102,CPU 0/KVM,victim", rep_iv.read_text(encoding="utf-8"))
+            self.assertTrue(fig_pdf.is_file())
+            with rep_csv.open(encoding="utf-8") as fh:
+                self.assertEqual(len(list(csv.DictReader(fh))), 5)
+
+            # Fail closed if 1 of 5 repeats has OVERLAP_VIOLATION.
+            r5 = json.loads(rep_paths[4].read_text(encoding="utf-8"))
+            r5["verdict"] = "OVERLAP_VIOLATION"
+            r5["exit_code"] = 1
+            r5["overlap"]["concurrent_overlap_pct"] = 98.5
+            rep_paths[4].write_text(json.dumps(r5), encoding="utf-8")
+            rc_fail = tov.main(
+                [arg for p in rep_paths for arg in ("--aggregate", str(p))] + ["--report-json", str(cons_json)]
+            )
+            self.assertEqual(rc_fail, 1)
+            cons_fail = json.loads(cons_json.read_text(encoding="utf-8"))
+            self.assertEqual(cons_fail["verdict"], "OVERLAP_VIOLATION")
+            self.assertFalse(cons_fail["consensus"]["unanimous"])
+
+            # Fail closed with exit 2 if any repeat is inconclusive.
+            r4 = json.loads(rep_paths[3].read_text(encoding="utf-8"))
+            r4["verdict"] = "INCONCLUSIVE"
+            r4["exit_code"] = 2
+            rep_paths[3].write_text(json.dumps(r4), encoding="utf-8")
+            self.assertEqual(tov.aggregate_overlap_reports(rep_paths)["exit_code"], 2)
+
+            # Verify .txt.xz trace report reading works cleanly.
+            xz_trace = tmp_dir / "trace.txt.xz"
+            t = 1_000_000_000
+            step = 16_000_000
+            with lzma.open(xz_trace, "wt", encoding="utf-8") as fh:
+                fh.write(_make_tsc_line(7, t, "swapper/7", 0, "victim", 101))
+                fh.write(_make_tsc_line(23, t, "observer", 202, "swapper/23", 0))
+                fh.write(_make_tsc_line(7, t + step, "victim", 101, "swapper/7", 0))
+                fh.write(_make_tsc_line(23, t + step, "swapper/23", 0, "observer", 202))
+                fh.write(_make_tsc_line(7, t + 2 * step, "swapper/7", 0, "victim", 101))
+                fh.write(_make_tsc_line(23, t + 2 * step, "observer", 202, "swapper/23", 0))
+            self.assertEqual(
+                tov.main(["--trace", str(xz_trace), "--victim-pids", "101", "--observer-pids", "202", "--tsc-freq-ghz", "4.0"]),
+                0,
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

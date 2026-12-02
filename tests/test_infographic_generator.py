@@ -430,6 +430,155 @@ class TestInfographicGenerator(unittest.TestCase):
             self.assertTrue(any(e["kind"] == "hist" for e in events))
             self.assertTrue(any(e["kind"] == "broken_barh" for e in events))
 
+    def test_multi_repeat_consensus_dashboard_and_pooled_distribution_panel(self) -> None:
+        """Dashboard renders consensus min-max bands and distribution commands pool multiple repeats."""
+        fake_mods, events = _make_fake_matplotlib()
+        titles: list[str] = []
+        orig_subplots = fake_mods["matplotlib.pyplot"].subplots
+
+        def tracking_subplots(*args, **kwargs):
+            fig, axs = orig_subplots(*args, **kwargs)
+            orig_suptitle = fig.suptitle
+
+            def _suptitle(txt, *a, **kw):
+                titles.append(str(txt))
+                return orig_suptitle(txt, *a, **kw)
+
+            fig.suptitle = _suptitle
+            return fig, axs
+
+        fake_mods["matplotlib.pyplot"].subplots = tracking_subplots
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_dir = pathlib.Path(tmp)
+            cal = tmp_dir / "cal_cons.json"
+            ov = tmp_dir / "ov_cons.json"
+            uniso = tmp_dir / "uniso_cons.json"
+            iso = tmp_dir / "iso_cons.json"
+            perf = tmp_dir / "perf.csv"
+            cal.write_text(
+                json.dumps(
+                    {
+                        "detected_knee_n_muls": 23,
+                        "consensus": {"repeats": 5, "agreement_label": "5/5"},
+                        "points": [
+                            {"n_muls": 22, "median_aperf": 28.0, "min_median_aperf": 27.5, "max_median_aperf": 28.5},
+                            {"n_muls": 23, "median_aperf": 119.0, "min_median_aperf": 117.0, "max_median_aperf": 121.0},
+                        ],
+                    }
+                ),
+                encoding="utf-8",
+            )
+            ov.write_text(
+                json.dumps(
+                    {
+                        "overlap": {"concurrent_overlap_pct": 0.0005},
+                        "forced_idle": {"forced_idle_pct": 99.95},
+                        "case_d": {"total_transitions": 4952, "runnable_preemptions_to_idle": 2452},
+                        "consensus": {
+                            "repeats": 5,
+                            "agreement_label": "5/5",
+                            "metrics": {
+                                "concurrent_overlap_pct": {"min": 0.0003, "max": 0.0008},
+                                "forced_idle_pct": {"min": 99.90, "max": 99.97},
+                            },
+                        },
+                    }
+                ),
+                encoding="utf-8",
+            )
+            uniso.write_text(
+                json.dumps(
+                    {
+                        "welch_dudect": {
+                            "max_abs_welch_t": 168.4,
+                            "curve": [{"percentile": 0.9, "welch_t": 168.4, "median_abs_welch_t": 168.4, "min_abs_welch_t": 160.0, "max_abs_welch_t": 175.0}],
+                        },
+                        "consensus": {"repeats": 5, "metrics": {"max_abs_welch_t": {"min": 160.0, "max": 175.0}}},
+                    }
+                ),
+                encoding="utf-8",
+            )
+            iso.write_text(
+                json.dumps(
+                    {
+                        "welch_dudect": {
+                            "max_abs_welch_t": 1.49,
+                            "curve": [{"percentile": 0.9, "welch_t": -1.49, "median_abs_welch_t": 1.49, "min_abs_welch_t": 1.1, "max_abs_welch_t": 1.8}],
+                        },
+                        "consensus": {"repeats": 5, "metrics": {"max_abs_welch_t": {"min": 1.1, "max": 1.8}}},
+                    }
+                ),
+                encoding="utf-8",
+            )
+            perf.write_text("policy,duration_ms\nbaseline_cookie0,100.0\ndistinct_cookies,104.0\n", encoding="utf-8")
+
+            dash_pdf = tmp_dir / "dash_cons.pdf"
+            obs1 = tmp_dir / "obs1.csv"
+            obs2 = tmp_dir / "obs2.csv"
+            lbl1 = tmp_dir / "lbl1.csv"
+            lbl2 = tmp_dir / "lbl2.csv"
+            for obs, lbl in ((obs1, lbl1), (obs2, lbl2)):
+                o_lines = ["sample_id,t_ns,delta_aperf"]
+                l_lines = ["trial_id,label,duration_ns,t_start_ns,t_end_ns"]
+                sid = 0
+                for tid in range(20):
+                    y = tid % 2
+                    t0 = tid * 100_000
+                    l_lines.append(f"{tid},{y},90000,{t0},{t0 + 90_000}")
+                    val = 140 if y == 0 else 180
+                    for k in range(3):
+                        o_lines.append(f"{sid},{t0 + 20_000 + k * 10_000},{val}")
+                        sid += 1
+                obs.write_text("\n".join(o_lines) + "\n", encoding="utf-8")
+                lbl.write_text("\n".join(l_lines) + "\n", encoding="utf-8")
+
+            pool_pdf = tmp_dir / "pool.pdf"
+            with mock.patch.dict(sys.modules, fake_mods):
+                rc_dash = ig.main(
+                    [
+                        "experiment-dashboard",
+                        "--calibration-json",
+                        str(cal),
+                        "--overlap-json",
+                        str(ov),
+                        "--unisolated-json",
+                        str(uniso),
+                        "--isolated-json",
+                        str(iso),
+                        "--perf-csv",
+                        str(perf),
+                        "--out-pdf",
+                        str(dash_pdf),
+                    ]
+                )
+                rc_pool = ig.main(
+                    [
+                        "distribution-panel",
+                        "--samples-csv",
+                        str(obs1),
+                        "--samples-csv",
+                        str(obs2),
+                        "--labels-csv",
+                        str(lbl1),
+                        "--labels-csv",
+                        str(lbl2),
+                        "--guard-frac",
+                        "0.10",
+                        "--window-agg",
+                        "mean",
+                        "--title",
+                        "Pooled Multi-Run",
+                        "--out-pdf",
+                        str(pool_pdf),
+                    ]
+                )
+            self.assertEqual(rc_dash, 0)
+            self.assertEqual(rc_pool, 0)
+            self.assertTrue(dash_pdf.is_file() and pool_pdf.is_file())
+            self.assertTrue(any("n=2 runs" in t for t in titles))
+            self.assertTrue(any(e["kind"] == "hist" for e in events))
+
 
 if __name__ == "__main__":
     unittest.main()
