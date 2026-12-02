@@ -60,6 +60,23 @@ def _resolve_safe_path(raw: str | pathlib.Path) -> pathlib.Path:
 def _resolve_opt_path(raw: Optional[str]) -> Optional[pathlib.Path]:
     return _resolve_safe_path(raw) if raw else None
 
+
+def _serialize_path(path: pathlib.Path | str) -> str:
+    """Format a path relative to REPO_ROOT when inside the repo so outputs never leak host home paths."""
+    p = pathlib.Path(path)
+    try:
+        resolved = p.resolve()
+        return resolved.relative_to(REPO_ROOT.resolve()).as_posix()
+    except (OSError, ValueError):
+        return str(path)
+
+
+def _resolve_serialized_path(raw: str | pathlib.Path) -> pathlib.Path:
+    p = pathlib.Path(raw)
+    if not p.is_absolute() and not p.exists() and (REPO_ROOT / p).exists():
+        p = REPO_ROOT / p
+    return _resolve_safe_path(p)
+
 _FLAGS_AND_TS_PATTERN = (
     r"(?:"
     r"(?P<flags>[A-Za-z.][A-Za-z0-9.]{2,6})\s+"
@@ -122,7 +139,7 @@ def sha256_file(path: pathlib.Path) -> str:
 def load_env_timing_metadata(env_audit_path: Optional[pathlib.Path]) -> dict:
     """Read dynamic CONFIG_HZ and base_slice_ns from environment_audit.json if provided."""
     meta = {
-        "env_audit_path": str(env_audit_path) if env_audit_path else None,
+        "env_audit_path": _serialize_path(env_audit_path) if env_audit_path else None,
         "config_hz": 250,
         "tick_ms": 4.0,
         "base_slice_ns": None,
@@ -862,13 +879,13 @@ def aggregate_overlap_reports(report_paths: list[pathlib.Path]) -> dict:
                 "agreement_count": agree_count,
                 "agreement_label": agreement_label,
                 "representative_repeat": report_paths[0].parent.name,
-                "representative_report_path": str(report_paths[0]),
+                "representative_report_path": _serialize_path(report_paths[0]),
                 "representative_intervals_csv": None,
                 "metrics": {},
                 "per_repeat": [
                     {
                         "repeat_id": p.parent.name,
-                        "report_path": str(p),
+                        "report_path": _serialize_path(p),
                         "verdict": str(r.get("verdict", "INCONCLUSIVE")),
                         "exit_code": int(r.get("exit_code", EXIT_INCONCLUSIVE)),
                     }
@@ -896,14 +913,14 @@ def aggregate_overlap_reports(report_paths: list[pathlib.Path]) -> dict:
     rep_path = report_paths[rep_idx]
     rep_report = reports[rep_idx]
     sib_iv = rep_path.parent / "sched_intervals.csv"
-    rep_iv_path = str(sib_iv) if sib_iv.is_file() else None
+    rep_iv_path = _serialize_path(sib_iv) if sib_iv.is_file() else None
 
     per_repeat = []
     for p, r in zip(report_paths, reports):
         per_repeat.append(
             {
                 "repeat_id": p.parent.name,
-                "report_path": str(p),
+                "report_path": _serialize_path(p),
                 "verdict": str(r.get("verdict")),
                 "exit_code": int(r.get("exit_code", EXIT_INCONCLUSIVE)),
                 "concurrent_overlap_pct": float(r["overlap"]["concurrent_overlap_pct"]),
@@ -975,7 +992,7 @@ def aggregate_overlap_reports(report_paths: list[pathlib.Path]) -> dict:
             "agreement_count": agree_count,
             "agreement_label": agreement_label,
             "representative_repeat": rep_path.parent.name,
-            "representative_report_path": str(rep_path),
+            "representative_report_path": _serialize_path(rep_path),
             "representative_intervals_csv": rep_iv_path,
             "metrics": metrics,
             "per_repeat": per_repeat,
@@ -1039,7 +1056,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
 def _copy_representative_intervals(rep_iv_raw: Optional[str], dst_raw: Optional[str]) -> None:
     if not dst_raw or not rep_iv_raw:
         return
-    rep_iv = _resolve_safe_path(rep_iv_raw)
+    rep_iv = _resolve_serialized_path(rep_iv_raw)
     dst_iv = _resolve_safe_path(dst_raw)
     if rep_iv.is_file() and rep_iv.resolve() != dst_iv.resolve():
         dst_iv.parent.mkdir(parents=True, exist_ok=True)
@@ -1074,7 +1091,7 @@ def _run_aggregate_cli(args: argparse.Namespace) -> int:
         print(json.dumps(consensus_report, indent=2))
 
     if plot_path is not None and consensus_report["exit_code"] != EXIT_INCONCLUSIVE and rep_iv_raw:
-        rep_iv = _resolve_safe_path(rep_iv_raw)
+        rep_iv = _resolve_serialized_path(rep_iv_raw)
         if rep_iv.is_file():
             intervals = _load_intervals_csv_rows(rep_iv)
             render_overlap_plot(

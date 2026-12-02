@@ -2,6 +2,7 @@
 
 import csv
 import json
+import os
 import pathlib
 import sys
 import tempfile
@@ -735,6 +736,22 @@ class TestTraceOverlapVerifier(unittest.TestCase):
                 tov.main(["--trace", str(xz_trace), "--victim-pids", "101", "--observer-pids", "202", "--tsc-freq-ghz", "4.0"]),
                 0,
             )
+
+    def test_serialize_path_and_resolve_serialized_path_across_cwds(self) -> None:
+        env_audit = tov.REPO_ROOT / "env" / "manifests" / "environment_audit.json"
+        rel_env = tov._serialize_path(env_audit)
+        self.assertEqual(rel_env, "env/manifests/environment_audit.json")
+        self.assertFalse(rel_env.startswith("/"))
+
+        sample_rel = tov._serialize_path(tov.REPO_ROOT / "Makefile")
+        self.assertEqual(sample_rel, "Makefile")
+        orig_cwd = os.getcwd()
+        try:
+            os.chdir(tempfile.gettempdir())
+            resolved = tov._resolve_serialized_path(sample_rel)
+            self.assertEqual(resolved, (tov.REPO_ROOT / "Makefile").resolve())
+        finally:
+            os.chdir(orig_cwd)
 
     def test_cli_rejects_paths_outside_allowed_roots(self) -> None:
         with self.assertRaises(ValueError):

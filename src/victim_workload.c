@@ -126,34 +126,59 @@ static uint64_t calibrate_equal_class0_iters(uint64_t class1_iters) {
     uint64_t d0[CAL_REPS];
     for (int r = 0; r < CAL_REPS; ++r) {
         uint64_t t0 = 0, t1 = 0, t2 = 0, t3 = 0;
-        if (clock_ns(cal_clk, &t0) != 0) {
-            return class1_iters;
+        if ((r & 1) == 0) {
+            if (clock_ns(cal_clk, &t0) != 0) {
+                return class1_iters;
+            }
+            run_class1_alu1(class1_iters);
+            if (clock_ns(cal_clk, &t1) != 0) {
+                return class1_iters;
+            }
+            if (clock_ns(cal_clk, &t2) != 0) {
+                return class1_iters;
+            }
+            run_class0_non_alu1(class1_iters);
+            if (clock_ns(cal_clk, &t3) != 0) {
+                return class1_iters;
+            }
+            d1[r] = (t1 >= t0) ? (t1 - t0) : 1ULL;
+            d0[r] = (t3 >= t2) ? (t3 - t2) : 1ULL;
+        } else {
+            if (clock_ns(cal_clk, &t2) != 0) {
+                return class1_iters;
+            }
+            run_class0_non_alu1(class1_iters);
+            if (clock_ns(cal_clk, &t3) != 0) {
+                return class1_iters;
+            }
+            if (clock_ns(cal_clk, &t0) != 0) {
+                return class1_iters;
+            }
+            run_class1_alu1(class1_iters);
+            if (clock_ns(cal_clk, &t1) != 0) {
+                return class1_iters;
+            }
+            d1[r] = (t1 >= t0) ? (t1 - t0) : 1ULL;
+            d0[r] = (t3 >= t2) ? (t3 - t2) : 1ULL;
         }
-        run_class1_alu1(class1_iters);
-        if (clock_ns(cal_clk, &t1) != 0) {
-            return class1_iters;
-        }
-        if (clock_ns(cal_clk, &t2) != 0) {
-            return class1_iters;
-        }
-        run_class0_non_alu1(class1_iters);
-        if (clock_ns(cal_clk, &t3) != 0) {
-            return class1_iters;
-        }
-        d1[r] = (t1 >= t0) ? (t1 - t0) : 1ULL;
-        d0[r] = (t3 >= t2) ? (t3 - t2) : 1ULL;
     }
 
     qsort(d1, CAL_REPS, sizeof(uint64_t), cmp_u64);
     qsort(d0, CAL_REPS, sizeof(uint64_t), cmp_u64);
-    /* Lower quartile resists upper-tail hypervisor/IRQ preemption spikes. */
-    uint64_t q1_1 = d1[CAL_REPS / 4];
-    uint64_t q1_0 = d0[CAL_REPS / 4];
-    if (q1_0 == 0) {
+    /* Lower-band trimmed mean (Q1/8..Q1/2) suppresses both single-rank jitter and preemption spikes. */
+    int lo = CAL_REPS / 8;
+    int hi = CAL_REPS / 2;
+    double sum1 = 0.0;
+    double sum0 = 0.0;
+    for (int i = lo; i <= hi; ++i) {
+        sum1 += (double)d1[i];
+        sum0 += (double)d0[i];
+    }
+    if (sum0 <= 0.0) {
         return class1_iters;
     }
 
-    double ratio = (double)q1_1 / (double)q1_0;
+    double ratio = sum1 / sum0;
     if (!isfinite(ratio) || ratio <= 0.0) {
         return class1_iters;
     }

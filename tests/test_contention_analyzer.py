@@ -1275,6 +1275,124 @@ class TestContentionAnalyzer(unittest.TestCase):
             rc_leak = ca.main(["aggregate-evals", *[arg for p in eval_paths for arg in ("--eval", str(p))]])
             self.assertEqual(rc_leak, 1)
 
+    def test_victim_equal_time_bimodal_equivalence_and_fail_closed_guards(self) -> None:
+        rng = random.Random(606)
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_dir = pathlib.Path(tmp)
+            obs = tmp_dir / "obs.csv"
+            lbl_bimodal = tmp_dir / "lbl_bimodal.csv"
+            lbl_shift = tmp_dir / "lbl_shift.csv"
+            lbl_tail_skew = tmp_dir / "lbl_tail_skew.csv"
+
+            with (
+                obs.open("w", newline="", encoding="utf-8") as ofh,
+                lbl_bimodal.open("w", newline="", encoding="utf-8") as bfh,
+                lbl_shift.open("w", newline="", encoding="utf-8") as sfh,
+                lbl_tail_skew.open("w", newline="", encoding="utf-8") as tfh,
+            ):
+                ow, bw, sw, tw = csv.writer(ofh), csv.writer(bfh), csv.writer(sfh), csv.writer(tfh)
+                ow.writerow(["trial_id", "delta_aperf"])
+                bw.writerow(["trial_id", "label", "duration_ns"])
+                sw.writerow(["trial_id", "label", "duration_ns"])
+                tw.writerow(["trial_id", "label", "duration_ns"])
+                for i in range(1000):
+                    y = i % 2
+                    ow.writerow([i, 40.0 + rng.gauss(0.0, 1.0)])
+
+                    # 1. Bimodal forced-idle band mimicking b3_native_distinct_r09:
+                    # ~6% unpreempted (~4.8 ms) and ~94% 1-preemption (~8.817 ms),
+                    # tiny 200 ns (0.0023%) offset in the 8.817 ms cluster.
+                    if rng.random() < (0.06 if y == 0 else 0.05):
+                        b_dur = 4_814_000.0 + rng.gauss(0.0, 400.0)
+                    else:
+                        b_dur = (8_817_850.0 if y == 0 else 8_817_650.0) + rng.gauss(0.0, 400.0)
+                    bw.writerow([i, y, round(b_dur, 2)])
+
+                    # 2. Real 1.0% macro duration shift (exceeds 0.5% tolerance).
+                    s_dur = (100_000.0 if y == 0 else 101_000.0) + rng.gauss(0.0, 50.0)
+                    sw.writerow([i, y, round(s_dur, 2)])
+
+                    # 3. Adversarial tail skew: equal medians (100_000 ns) but 35% of Class 1 at 200_000 ns.
+                    if y == 1 and (i // 2) % 20 < 7:
+                        t_dur = 200_000.0 + rng.gauss(0.0, 50.0)
+                    else:
+                        t_dur = 100_000.0 + rng.gauss(0.0, 50.0)
+                    tw.writerow([i, y, round(t_dur, 2)])
+
+            _, _, d_bimodal = ca.load_run_samples_with_diagnostics(obs, lbl_bimodal)
+            vet_bi = d_bimodal["victim_equal_time_check"]
+            self.assertTrue(vet_bi["checked"])
+            self.assertGreater(vet_bi["max_abs_welch_t"], 4.5)
+            self.assertLess(vet_bi["median_rel_diff_pct"], 0.05)
+            self.assertLessEqual(abs(vet_bi["raw_welch_t"]), 4.5)
+            self.assertTrue(vet_bi["equal_time_passed"])
+
+            bi_json = tmp_dir / "bi.json"
+            rc_bi = ca.main(
+                [
+                    "analyze-run",
+                    "--samples-csv",
+                    str(obs),
+                    "--labels-csv",
+                    str(lbl_bimodal),
+                    "--mode",
+                    "isolated",
+                    "--permutations",
+                    "20",
+                    "--out-json",
+                    str(bi_json),
+                ]
+            )
+            self.assertEqual(rc_bi, 0)
+            self.assertEqual(json.loads(bi_json.read_text(encoding="utf-8"))["verdict"], "ISOLATION_VERIFIED")
+
+            _, _, d_shift = ca.load_run_samples_with_diagnostics(obs, lbl_shift)
+            self.assertFalse(d_shift["victim_equal_time_check"]["equal_time_passed"])
+            self.assertEqual(
+                ca.main(
+                    [
+                        "analyze-run",
+                        "--samples-csv",
+                        str(obs),
+                        "--labels-csv",
+                        str(lbl_shift),
+                        "--mode",
+                        "isolated",
+                        "--permutations",
+                        "20",
+                    ]
+                ),
+                2,
+            )
+
+            _, _, d_tail = ca.load_run_samples_with_diagnostics(obs, lbl_tail_skew)
+            self.assertFalse(d_tail["victim_equal_time_check"]["equal_time_passed"])
+            self.assertEqual(
+                ca.main(
+                    [
+                        "analyze-run",
+                        "--samples-csv",
+                        str(obs),
+                        "--labels-csv",
+                        str(lbl_tail_skew),
+                        "--mode",
+                        "isolated",
+                        "--permutations",
+                        "20",
+                    ]
+                ),
+                2,
+            )
+
+    def test_serialize_path_uses_repo_relative_posix_paths(self) -> None:
+        inside = ca.REPO_ROOT / "data" / "processed" / "b1_calibration_n1_30" / "calibration_summary.json"
+        serialized = ca._serialize_path(inside)
+        self.assertEqual(serialized, "data/processed/b1_calibration_n1_30/calibration_summary.json")
+        self.assertFalse(serialized.startswith("/"))
+        with tempfile.TemporaryDirectory() as tmp:
+            ext = pathlib.Path(tmp) / "eval.json"
+            self.assertEqual(ca._serialize_path(ext), str(ext))
+
     def test_cli_rejects_paths_outside_allowed_roots(self) -> None:
         with self.assertRaises(ValueError):
             ca._resolve_safe_path("/etc/hosts")

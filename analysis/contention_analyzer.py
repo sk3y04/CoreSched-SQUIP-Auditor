@@ -50,6 +50,7 @@ EXIT_INCONCLUSIVE = 2
 
 WELCH_THRESHOLD = 4.5
 STRONG_LEAK_THRESHOLD = 10.0
+VICTIM_EQUAL_TIME_REL_TOL_PCT = 0.5
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
 XLABEL_CROP_PERCENTILE = "Upper-Tail Crop Percentile (%)"
@@ -76,6 +77,16 @@ def _resolve_safe_path(raw: str | pathlib.Path) -> pathlib.Path:
 
 def _resolve_opt_path(raw: Optional[str]) -> Optional[pathlib.Path]:
     return _resolve_safe_path(raw) if raw else None
+
+
+def _serialize_path(path: pathlib.Path | str) -> str:
+    """Format a path relative to REPO_ROOT when inside the repo so outputs never leak host home paths."""
+    p = pathlib.Path(path)
+    try:
+        resolved = p.resolve()
+        return resolved.relative_to(REPO_ROOT.resolve()).as_posix()
+    except (OSError, ValueError):
+        return str(path)
 
 
 def scientific_stack_versions() -> dict[str, str]:
@@ -290,7 +301,13 @@ def compute_distribution_diagnostics(class0, class1) -> dict:
 
 
 def compute_victim_equal_time_audit(d0, d1) -> dict:
-    """Verify equal-time victim invariant: macro-trial duration_ns shows no class leak (|t| <= 4.5)."""
+    """Verify equal-time victim invariant: macro-trial duration_ns shows no meaningful class leak.
+
+    Passes when dudect |t|_max <= 4.5, OR when both classes match within the
+    practical equivalence bound (<= 0.5% median difference AND either uncropped
+    |raw_t| <= 4.5 or <= 0.5% mean difference) so discrete OS forced-idle bands
+    cannot trigger false positives on sub-0.01% shifts.
+    """
     a0 = np.asarray(d0, dtype=np.float64)
     a1 = np.asarray(d1, dtype=np.float64)
     if a0.size < 20 or a1.size < 20:
@@ -299,12 +316,28 @@ def compute_victim_equal_time_audit(d0, d1) -> dict:
             "reason": f"insufficient_victim_trials (class0={a0.size}, class1={a1.size}, min=20)",
         }
     sweep = dudect_welch_sweep(a0, a1)
+    med0 = float(np.median(a0))
+    med1 = float(np.median(a1))
+    mean0 = float(np.mean(a0))
+    mean1 = float(np.mean(a1))
+    median_rel_diff_pct = abs(med1 - med0) / max(abs(med0), abs(med1), 1.0) * 100.0
+    mean_rel_diff_pct = abs(mean1 - mean0) / max(abs(mean0), abs(mean1), 1.0) * 100.0
+    raw_welch_t = float(sweep["raw_welch_t"])
+    practically_equal = (
+        median_rel_diff_pct <= VICTIM_EQUAL_TIME_REL_TOL_PCT
+        and (abs(raw_welch_t) <= WELCH_THRESHOLD or mean_rel_diff_pct <= VICTIM_EQUAL_TIME_REL_TOL_PCT)
+    )
+    equal_time_passed = bool(sweep["max_abs_welch_t"] <= WELCH_THRESHOLD or practically_equal)
     return {
         "checked": True,
-        "class0_median_ns": round(float(np.median(a0)), 2),
-        "class1_median_ns": round(float(np.median(a1)), 2),
+        "class0_median_ns": round(med0, 2),
+        "class1_median_ns": round(med1, 2),
         "max_abs_welch_t": sweep["max_abs_welch_t"],
-        "equal_time_passed": bool(sweep["max_abs_welch_t"] <= WELCH_THRESHOLD),
+        "raw_welch_t": round(raw_welch_t, 6),
+        "median_rel_diff_pct": round(median_rel_diff_pct, 6),
+        "mean_rel_diff_pct": round(mean_rel_diff_pct, 6),
+        "rel_tol_pct": VICTIM_EQUAL_TIME_REL_TOL_PCT,
+        "equal_time_passed": equal_time_passed,
     }
 
 
@@ -1185,7 +1218,7 @@ def run_calibrate_summary(
     expected_match = (knee_n is not None) and (21 <= knee_n <= 24)
     summary = {
         "schema_version": 1,
-        "calibrate_csv": str(calibrate_csv),
+        "calibrate_csv": _serialize_path(calibrate_csv),
         "detected_knee_n_muls": knee_n,
         "knee_jump_cycles": round(best_jump, 4) if knee_n is not None else 0.0,
         "expected_zen3_knee_match": expected_match,
@@ -1564,7 +1597,7 @@ def _build_incomplete_eval_consensus(
     per_repeat_min = [
         {
             "repeat_id": p.parent.name,
-            "eval_path": str(p),
+            "eval_path": _serialize_path(p),
             "verdict": str(ev.get("verdict", "INCONCLUSIVE")),
             "exit_code": int(ev.get("exit_code", EXIT_INCONCLUSIVE)),
         }
@@ -1585,7 +1618,7 @@ def _build_incomplete_eval_consensus(
             "agreement_label": f"{agree_count}/{k}",
             "consensus_verdict": cons_verdict,
             "representative_repeat": eval_paths[0].parent.name,
-            "representative_eval_path": str(eval_paths[0]),
+            "representative_eval_path": _serialize_path(eval_paths[0]),
             "total_samples_across_repeats": sum(
                 int(ev.get("sample_counts", {}).get("total", 0)) for ev in evals
             ),
@@ -1708,11 +1741,19 @@ def _build_consensus_alignment(
     if probe_vals:
         align_out["mean_probes_per_trial"] = round(float(np.median(probe_vals)), 3)
     if vet_info["vet_ts"]:
+        cons_c0_ns = round(float(np.median(vet_info["vet_c0_ns"])), 2)
+        cons_c1_ns = round(float(np.median(vet_info["vet_c1_ns"])), 2)
+        cons_med_rel_pct = round(
+            abs(cons_c1_ns - cons_c0_ns) / max(abs(cons_c0_ns), abs(cons_c1_ns), 1.0) * 100.0,
+            6,
+        )
         align_out["victim_equal_time_check"] = {
             "checked": True,
-            "class0_median_ns": round(float(np.median(vet_info["vet_c0_ns"])), 2),
-            "class1_median_ns": round(float(np.median(vet_info["vet_c1_ns"])), 2),
+            "class0_median_ns": cons_c0_ns,
+            "class1_median_ns": cons_c1_ns,
             "max_abs_welch_t": metrics["victim_equal_time_max_t"]["median"],
+            "median_rel_diff_pct": cons_med_rel_pct,
+            "rel_tol_pct": VICTIM_EQUAL_TIME_REL_TOL_PCT,
             "equal_time_passed": all(vet_info["vet_passed_flags"]),
         }
     return align_out
@@ -1728,7 +1769,7 @@ def _build_eval_per_repeat_rows(
         vet_r = ev.get("alignment_diagnostics", {}).get("victim_equal_time_check", {})
         row: dict = {
             "repeat_id": p.parent.name,
-            "eval_path": str(p),
+            "eval_path": _serialize_path(p),
             "mode": str(ev["mode"]),
             "verdict": str(ev["verdict"]),
             "exit_code": int(ev["exit_code"]),
@@ -1888,7 +1929,7 @@ def aggregate_eval_reports(
             "agreement_label": agreement_label,
             "consensus_verdict": cons_verdict,
             "representative_repeat": rep_path.parent.name,
-            "representative_eval_path": str(rep_path),
+            "representative_eval_path": _serialize_path(rep_path),
             "total_samples_across_repeats": sum(int(ev["sample_counts"]["total"]) for ev in evals),
             "metrics": metrics,
             "per_repeat": per_repeat,
@@ -2030,7 +2071,7 @@ def _collect_calibration_repeat_summary(
         per_repeat.append(
             {
                 "repeat_id": p.parent.name,
-                "cal_json": str(p),
+                "cal_json": _serialize_path(p),
                 "detected_knee_n_muls": kn,
                 "knee_jump_cycles": round(jmp, 4),
                 "expected_zen3_knee_match": z_ok,
@@ -2062,9 +2103,14 @@ def aggregate_calibration_reports(cal_paths: list[pathlib.Path]) -> dict:
     agreement_label = f"{agree_count}/{k}"
     expected_match = (knee_n is not None) and (21 <= knee_n <= 24) and all_zen3_match
 
+    cal_csv_items = [
+        _serialize_path(str(cal.get("calibrate_csv", "")))
+        for cal in cals
+        if str(cal.get("calibrate_csv", "")).strip()
+    ]
     return {
         "schema_version": 2,
-        "calibrate_csv": ", ".join(str(cal.get("calibrate_csv", "")) for cal in cals),
+        "calibrate_csv": ", ".join(cal_csv_items),
         "detected_knee_n_muls": knee_n,
         "knee_jump_cycles": round(best_jump, 4) if knee_n is not None else 0.0,
         "expected_zen3_knee_match": expected_match,
@@ -2325,7 +2371,7 @@ def run_inspect_csv(csv_path: pathlib.Path) -> int:
         first_row = next(reader, None)
         row_count = (1 + sum(1 for _ in reader)) if first_row is not None else 0
     info = {
-        "path": str(csv_path),
+        "path": _serialize_path(csv_path),
         "columns": cols,
         "row_count": row_count,
         "sample_first_row": first_row,
@@ -2502,8 +2548,11 @@ def _cmd_analyze_run(args: argparse.Namespace) -> int:
     ):
         result["verdict"] = "INCONCLUSIVE_VICTIM_TIMING_LEAK"
         result["exit_code"] = EXIT_INCONCLUSIVE
+        rel_diff = vet.get("median_rel_diff_pct")
+        tol_pct = vet.get("rel_tol_pct", VICTIM_EQUAL_TIME_REL_TOL_PCT)
+        rel_clause = f", median_rel_diff={rel_diff}% > {tol_pct}%" if rel_diff is not None else ""
         result["reason"] = (
-            f"Victim equal-time audit failed (max |t|={vet['max_abs_welch_t']} > {WELCH_THRESHOLD})."
+            f"Victim equal-time audit failed (max |t|={vet['max_abs_welch_t']} > {WELCH_THRESHOLD}{rel_clause})."
         )
     if out_json_path is not None:
         out_json_path.parent.mkdir(parents=True, exist_ok=True)
