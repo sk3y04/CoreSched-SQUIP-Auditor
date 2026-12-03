@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "run_id": "b1_calibration_n1_30_r01",
+  "sealed_at_utc": "2026-12-02T23:10:33Z",
+  "metadata": {
+    "experiment": "B1_alu1_calibration",
+    "cpu": 7,
+    "timer": "auto",
+    "samples_per_n": 1000,
+    "parent_run_id": "b1_calibration_n1_30",
+    "repeat_index": 1,
+    "repeats_total": 10
+  },
+  "excluded_binaries": [],
+  "files": {
+    "calibration_n1_30.csv": "d92558898be41d1329a9a1fba30880551b98f12559c477b3a91dff6c0f13dbf9"
+  }
+}

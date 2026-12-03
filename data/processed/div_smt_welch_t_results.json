@@ -2,10 +2,10 @@
   "schema_version": 1,
   "mode": "unisolated",
   "scientific_stack": {
-    "numpy": "2.2.4",
-    "scipy": "1.15.3",
-    "pandas": "2.2.3",
-    "sklearn": "1.4.2"
+    "numpy": "2.5.5",
+    "scipy": "1.18.1",
+    "pandas": "3.1.2",
+    "sklearn": "1.9.1"
   },
   "sample_counts": {
     "total": 10000,

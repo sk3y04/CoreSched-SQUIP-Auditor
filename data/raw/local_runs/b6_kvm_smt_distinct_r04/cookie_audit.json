@@ -1,0 +1,24 @@
+{
+  "schema_version": 1,
+  "mode": "isolate",
+  "scope": "thread-group",
+  "auditor_cpu": 1,
+  "victim_pid": 8180,
+  "observer_pid": 8224,
+  "victim_cookie_hex": "0x89ca1e3a",
+  "observer_cookie_hex": "0x42dbbd73",
+  "vcpu_thread_count": 2,
+  "all_checks_passed": true,
+  "exit_code": 0,
+  "violations": [],
+  "threads": [
+    {"pid": 8180, "tid": 8180, "role": "victim", "comm": "qemu-system-x86", "is_vcpu": false, "cpu": 20, "cookie_hex": "0x89ca1e3a"},
+    {"pid": 8180, "tid": 8181, "role": "victim", "comm": "call_rcu", "is_vcpu": false, "cpu": 20, "cookie_hex": "0x89ca1e3a"},
+    {"pid": 8180, "tid": 8183, "role": "victim", "comm": "CPU 0/KVM", "is_vcpu": true, "cpu": 7, "cookie_hex": "0x89ca1e3a"},
+    {"pid": 8180, "tid": 8186, "role": "victim", "comm": "kvm-nx-lpage-re", "is_vcpu": false, "cpu": 9, "cookie_hex": "0x89ca1e3a"},
+    {"pid": 8224, "tid": 8224, "role": "observer", "comm": "qemu-system-x86", "is_vcpu": false, "cpu": 4, "cookie_hex": "0x42dbbd73"},
+    {"pid": 8224, "tid": 8225, "role": "observer", "comm": "call_rcu", "is_vcpu": false, "cpu": 0, "cookie_hex": "0x42dbbd73"},
+    {"pid": 8224, "tid": 8227, "role": "observer", "comm": "CPU 0/KVM", "is_vcpu": true, "cpu": 23, "cookie_hex": "0x42dbbd73"},
+    {"pid": 8224, "tid": 8230, "role": "observer", "comm": "kvm-nx-lpage-re", "is_vcpu": false, "cpu": 28, "cookie_hex": "0x42dbbd73"}
+  ]
+}

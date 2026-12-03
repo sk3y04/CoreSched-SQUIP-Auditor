@@ -1,0 +1,28 @@
+{
+  "schema_version": 1,
+  "mode": "isolate",
+  "scope": "thread-group",
+  "auditor_cpu": 1,
+  "victim_pid": 8180,
+  "observer_pid": 8224,
+  "victim_cookie_hex": "0x9e3abefd",
+  "observer_cookie_hex": "0xf1b42b9a",
+  "vcpu_thread_count": 2,
+  "all_checks_passed": true,
+  "exit_code": 0,
+  "violations": [],
+  "threads": [
+    {"pid": 8180, "tid": 8180, "role": "victim", "comm": "qemu-system-x86", "is_vcpu": false, "cpu": 19, "cookie_hex": "0x9e3abefd"},
+    {"pid": 8180, "tid": 8181, "role": "victim", "comm": "call_rcu", "is_vcpu": false, "cpu": 20, "cookie_hex": "0x9e3abefd"},
+    {"pid": 8180, "tid": 8183, "role": "victim", "comm": "CPU 0/KVM", "is_vcpu": true, "cpu": 7, "cookie_hex": "0x9e3abefd"},
+    {"pid": 8180, "tid": 8186, "role": "victim", "comm": "kvm-nx-lpage-re", "is_vcpu": false, "cpu": 9, "cookie_hex": "0x9e3abefd"},
+    {"pid": 8224, "tid": 8224, "role": "observer", "comm": "qemu-system-x86", "is_vcpu": false, "cpu": 19, "cookie_hex": "0xf1b42b9a"},
+    {"pid": 8224, "tid": 8225, "role": "observer", "comm": "call_rcu", "is_vcpu": false, "cpu": 0, "cookie_hex": "0xf1b42b9a"},
+    {"pid": 8224, "tid": 8227, "role": "observer", "comm": "CPU 0/KVM", "is_vcpu": true, "cpu": 23, "cookie_hex": "0xf1b42b9a"},
+    {"pid": 8224, "tid": 8230, "role": "observer", "comm": "kvm-nx-lpage-re", "is_vcpu": false, "cpu": 28, "cookie_hex": "0xf1b42b9a"},
+    {"pid": 8224, "tid": 9911, "role": "observer", "comm": "worker", "is_vcpu": false, "cpu": 4, "cookie_hex": "0xf1b42b9a"},
+    {"pid": 8224, "tid": 9912, "role": "observer", "comm": "worker", "is_vcpu": false, "cpu": 5, "cookie_hex": "0xf1b42b9a"},
+    {"pid": 8224, "tid": 9913, "role": "observer", "comm": "worker", "is_vcpu": false, "cpu": 1, "cookie_hex": "0xf1b42b9a"},
+    {"pid": 8224, "tid": 9914, "role": "observer", "comm": "worker", "is_vcpu": false, "cpu": 2, "cookie_hex": "0xf1b42b9a"}
+  ]
+}

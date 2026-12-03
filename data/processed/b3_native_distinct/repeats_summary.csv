@@ -1,0 +1,11 @@
+repeat_id,eval_path,mode,verdict,exit_code,total_samples,max_abs_welch_t,raw_welch_t,balanced_accuracy,roc_auc,perm_ci95_low,perm_ci95_high,perm_p_value,mi_corrected_bits,ks_statistic,cohens_d,victim_equal_time_max_t,victim_equal_time_passed
+b3_native_distinct_r01,data/processed/b3_native_distinct_r01/eval.json,isolated,ISOLATION_VERIFIED,0,987,1.730135,-0.640447,0.487526,0.490583,0.455137,0.548256,0.744256,0.0,0.017833,-0.040639,2.646116,True
+b3_native_distinct_r02,data/processed/b3_native_distinct_r02/eval.json,isolated,ISOLATION_VERIFIED,0,972,1.951945,0.555419,0.484292,0.486088,0.45135,0.54194,0.779221,0.0,0.029207,0.035741,1.983117,True
+b3_native_distinct_r03,data/processed/b3_native_distinct_r03/eval.json,isolated,ISOLATION_VERIFIED,0,953,1.722612,-0.80661,0.513494,0.511701,0.458981,0.538654,0.293706,0.0,0.047493,-0.051885,3.09621,True
+b3_native_distinct_r04,data/processed/b3_native_distinct_r04/eval.json,isolated,ISOLATION_VERIFIED,0,961,2.296475,0.557655,0.50332,0.514722,0.45758,0.544901,0.465534,0.0,0.075071,0.035937,2.236769,True
+b3_native_distinct_r05,data/processed/b3_native_distinct_r05/eval.json,isolated,ISOLATION_VERIFIED,0,961,1.92719,-0.921707,0.454971,0.453285,0.459129,0.542289,0.99001,0.001366,0.038722,-0.059524,1.864418,True
+b3_native_distinct_r06,data/processed/b3_native_distinct_r06/eval.json,isolated,ISOLATION_VERIFIED,0,951,1.809265,1.325276,0.517772,0.518833,0.458822,0.543036,0.248751,0.006432,0.058195,0.089345,3.461838,True
+b3_native_distinct_r07,data/processed/b3_native_distinct_r07/eval.json,isolated,ISOLATION_VERIFIED,0,966,1.561569,0.920788,0.513201,0.509452,0.4552,0.542201,0.316683,0.0,0.036712,0.058294,0.888504,True
+b3_native_distinct_r08,data/processed/b3_native_distinct_r08/eval.json,isolated,ISOLATION_VERIFIED,0,978,1.497247,0.28263,0.469904,0.473663,0.457619,0.547707,0.932068,0.007193,0.042859,0.018053,2.161792,True
+b3_native_distinct_r09,data/processed/b3_native_distinct_r09/eval.json,isolated,ISOLATION_VERIFIED,0,983,1.670451,-1.670451,0.502078,0.506648,0.469493,0.534663,0.502498,0.007039,0.041284,-0.102088,2.219694,True
+b3_native_distinct_r10,data/processed/b3_native_distinct_r10/eval.json,isolated,ISOLATION_VERIFIED,0,953,2.085683,0.508238,0.532743,0.51351,0.457271,0.545322,0.093906,0.0,0.085792,0.032871,1.510308,True

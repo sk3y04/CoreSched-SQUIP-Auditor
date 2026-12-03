@@ -201,42 +201,44 @@ See [`env/HOST_INSTALL.md`](env/HOST_INSTALL.md) for bare-metal Debian 13 instal
 
 ### 5. Primary Experimental Data & Reproducibility
 
-Compact processed summaries (`data/processed/`) and per-run SHA-256 provenance files (`data/raw/local_runs/*/manifest.json` and `cookie_audit.json`) are tracked directly in Git, while multi-hundred-megabyte raw captures (`observer_raw.csv`, `victim_labels.csv`, `trace_report.txt`) are published in the [**v1.0.0 GitHub Release**](https://github.com/sk3y04/CoreSched-SQUIP-Auditor/releases/tag/v1.0.0) (`CoreSched-SQUIP-Auditor-raw-captures.tar.xz`, 68 MB):
+Compact processed summaries (`data/processed/`, `91` consensus + per-repeat directories) and per-run SHA-256 provenance files (`data/raw/local_runs/*/manifest.json` and `cookie_audit.json`) are tracked directly in Git, while the multi-hundred-megabyte raw captures (`observer_raw.csv.xz`, `victim_labels.csv`, `trace_report.txt`, `calibration_n1_30.csv`, `perf_policies.csv`, `251` SHA-256-sealed files across `91` runs) are published in the [**v1.1.0 GitHub Release**](https://github.com/sk3y04/CoreSched-SQUIP-Auditor/releases/tag/v1.1.0) (`CoreSched-SQUIP-Auditor-v1.1.0-raw-captures.tar.xz`, 681 MB):
 
 ```bash
-# Download CoreSched-SQUIP-Auditor-raw-captures.tar.xz from the v1.0.0 release, verify SHA-256, and extract:
-echo "d17da125eee3c4536d9409b9015038cf2acfc4cfe95b7f7903777a86b497c471  CoreSched-SQUIP-Auditor-raw-captures.tar.xz" | sha256sum -c -
-tar -C data/raw -xJf CoreSched-SQUIP-Auditor-raw-captures.tar.xz
+# Download CoreSched-SQUIP-Auditor-v1.1.0-raw-captures.tar.xz from the v1.1.0 release, verify SHA-256, and extract:
+echo "354fe11f42c55da07d7272237c6904acc4167b0c1362bf8413227386ab9e71e9  CoreSched-SQUIP-Auditor-v1.1.0-raw-captures.tar.xz" | sha256sum -c -
+tar -C data/raw -xJf CoreSched-SQUIP-Auditor-v1.1.0-raw-captures.tar.xz
 ```
 
 ---
 
 ## Key Empirical Results
 
-Primary bare-metal experiments (**B1–B9**) were executed on an **AMD Ryzen Threadripper PRO 5955WX** (AMD Zen 3, `16C/32T`) host running headless Debian 13 (`trixie`, Linux 6.12 LTS with `CONFIG_SCHED_CORE=y`, `CONFIG_HZ=250`) and KVM/QEMU (`boost=0`, `performance` governor).
+Primary bare-metal experiments (**B1–B9**) were executed across **10 independent repeats** (`B1–B8b`, `1,000` trials/samples per repeat) and **30 repeats per policy** (`B9`) on an **AMD Ryzen Threadripper PRO 5955WX** (AMD Zen 3, `16C/32T`) host running headless Debian 13 (`trixie`, Linux 6.12 LTS with `CONFIG_SCHED_CORE=y`, `CONFIG_HZ=250`) and KVM/QEMU (`boost=0`, `performance` governor).
 
 ![Bare-Metal Zen 3 Verification Summary](docs/figures/experiment_dashboard.svg)
 
 ### Hardware `ALU1` Calibration (`B1`)
 
-Single-thread `squip_probe` sweep (`N = 1..30` dependent `imulq` instructions, `1,000` samples per `N`, [`calibration_summary.json`](data/processed/b1_calibration_n1_30/calibration_summary.json)) reproduces the Zen 3 `ALU1` scheduler-queue stall knee at **`N = 23`**, where `median_aperf` jumps from `28.0` cycles (`N = 22`) to `119.0` cycles (`N = 23`, `+91.0` cycles), matching Gast et al. (2023).
+Single-thread `squip_probe` sweep (`N = 1..30` dependent `imulq` instructions, `1,000` samples per `N` across `10` independent repeats, [`calibration_summary.json`](data/processed/b1_calibration_n1_30/calibration_summary.json)) reproduces the Zen 3 `ALU1` scheduler-queue stall knee at **`N = 23`** (`10/10` unanimous), where `median_aperf` jumps from `28.0` cycles (`N = 22`) to `119.0` cycles (`N = 23`, `+91.0` cycles), matching Gast et al. (2023).
 
-### Leakage & Temporal Isolation Matrix (`B2–B8b`)
+### Leakage & Temporal Isolation Matrix (`B2–B8b`, 10-Repeat Consensus)
 
-Full per-run outputs reside in [`experiment_summary.md`](data/processed/experiment_summary.md) and [`experiment_full_metrics.csv`](data/processed/experiment_full_metrics.csv):
+Values report cross-run medians with `[min–max]` ranges across `10` independent repeats per experiment; full per-run and consensus outputs reside in [`experiment_summary.md`](data/processed/experiment_summary.md) and [`experiment_full_metrics.csv`](data/processed/experiment_full_metrics.csv):
 
-| Experiment / Policy | Mode / Verdict | Overlap % (`Case D`) | `max |t|` (`dudect`) | Held-Out Bal. Acc / Null 95% CI | $I_{\text{corr}}(X;Y)$ (bits) |
+| Experiment / Policy | Mode / Verdict | Overlap % (`Case D`) | `max \|t\|` (`dudect`) | Held-Out Bal. Acc / Null 95% CI | $I_{\text{corr}}(X;Y)$ (bits) |
 | --- | --- | :---: | :---: | :---: | :---: |
-| **B2 Native Unisolated** | `unisolated` (`POSITIVE_CONTROL_CONFIRMED`) | — | `2307.6212` | `1.0000` / `[0.4559, 0.5439]` ($p=0.000999$) | `0.938381` (MM `0.021640`) |
-| **B3 Native PR_SCHED_CORE** | `isolated` (`ISOLATION_VERIFIED`) | — | `1.4852` | `0.4708` / `[0.4628, 0.5391]` ($p=0.952048$) | `0.004188` (MM `0.017382`) |
-| **B4 KVM Unisolated** | `unisolated` (`POSITIVE_CONTROL_CONFIRMED`) | 98.7409% (`50` Case D) | `168.4307` | `0.9960` / `[0.4600, 0.5440]` ($p=0.000999$) | `0.943018` (MM `0.021640`) |
-| **B5 KVM H1 (--scope thread)** | `unisolated` (`POSITIVE_CONTROL_CONFIRMED`) | 98.7998% (`54` Case D) | `173.2130` | `0.9960` / `[0.4560, 0.5440]` ($p=0.000999$) | `0.935031` (MM `0.021640`) |
-| **B6 KVM PR_SCHED_CORE** | `isolated` (`ISOLATION_VERIFIED`) | 0.0005% (`4952` Case D) | `1.4915` | `0.5137` / `[0.4615, 0.5377]` ($p=0.274725$) | `0.001652` (MM `0.021684`) |
-| **B7 KVM 2-vCPU** | `isolated` (`ISOLATION_VERIFIED`) | 0.0008% (`4958` Case D) | `1.0710` | `0.4773` / `[0.4693, 0.5339]` ($p=0.930070$) | `0.000000` (MM `0.021815`) |
-| **B8a KVM Same-L3** | `control` (`ISOLATION_VERIFIED`) | — | `2.1290` | `0.4837` / `[0.4557, 0.5438]` ($p=0.810190$) | `0.009024` (MM `0.021640`) |
-| **B8b KVM Cross-CCX** | `control` (`ISOLATION_VERIFIED`) | — | `1.2107` | `0.4651` / `[0.4611, 0.5372]` ($p=0.975025$) | `0.011959` (MM `0.021640`) |
+| **B2 Native Unisolated** | `unisolated` (`POSITIVE_CONTROL_CONFIRMED` 10/10) | — | `2324.7766` `[1400.2285–3634.5054]` | `1.0000` `[1.0000–1.0000]` / `[0.4578, 0.5438]` ($p=0.000999$) | `0.940790` `[0.922968–0.965836]` (MM `0.021640`) |
+| **B3 Native PR_SCHED_CORE** | `isolated` (`ISOLATION_VERIFIED` 10/10) | — | `1.7697` `[1.4972–2.2965]` | `0.5027` `[0.4550–0.5327]` / `[0.4576, 0.5427]` ($p=0.484016$) | `0.000000` `[0.000000–0.007193]` (MM `0.017959`) |
+| **B4 KVM Unisolated** | `unisolated` (`POSITIVE_CONTROL_CONFIRMED` 10/10) | 98.6933% `[98.6827–98.7048%]` (`54` `[48–64]` Case D) | `202.0998` `[181.6263–256.3082]` | `0.9979` `[0.9940–1.0000]` / `[0.4560, 0.5422]` ($p=0.000999$) | `0.935389` `[0.899621–0.965059]` (MM `0.021640`) |
+| **B5 KVM H1 (--scope thread)** | `unisolated` (`POSITIVE_CONTROL_CONFIRMED` 10/10) | 98.7010% `[98.6160–98.7582%]` (`52` `[48–74]` Case D) | `202.4684` `[175.5696–228.1208]` | `0.9970` `[0.9920–1.0000]` / `[0.4559, 0.5447]` ($p=0.000999$) | `0.916541` `[0.891229–0.952186]` (MM `0.021640`) |
+| **B6 KVM PR_SCHED_CORE** | `isolated` (`ISOLATION_VERIFIED` 10/10) | 0.0005% `[0.0004–0.0005%]` (`4926` `[4773–4968]` Case D) | `2.0078` `[1.6704–3.0023]` | `0.5152` `[0.4721–0.5624]` / `[0.4595, 0.5410]` ($p=0.282218$) | `0.000131` `[0.000000–0.004055]` (MM `0.021727`) |
+| **B7 KVM 2-vCPU** | `isolated` (`ISOLATION_VERIFIED` 10/10) | 0.0009% `[0.0008–0.0010%]` (`4990` `[4930–5040]` Case D) | `1.6418` `[1.1771–2.3898]` | `0.4922` `[0.4542–0.5150]` / `[0.4585, 0.5399]` ($p=0.684316$) | `0.000000` `[0.000000–0.018728]` (MM `0.021771`) |
+| **B8a KVM Same-L3** | `control` (`ISOLATION_VERIFIED` 10/10) | — | `1.6659` `[1.1816–2.5121]` | `0.5016` `[0.4760–0.5467]` / `[0.4568, 0.5405]` ($p=0.500999$) | `0.000000` `[0.000000–0.009093]` (MM `0.021640`) |
+| **B8b KVM Cross-CCX** | `control` (`ISOLATION_VERIFIED` 10/10) | — | `1.7327` `[1.2265–2.1283]` | `0.5056` `[0.4560–0.5222]` / `[0.4615, 0.5385]` ($p=0.432567$) | `0.000000` `[0.000000–0.013141]` (MM `0.021640`) |
 
 ![Full B2–B8b Empirical Verification Matrix](docs/figures/matrix_scorecard.svg)
+
+![Cross-Repeat Consensus Stability Across 10 Independent Runs](docs/figures/repeat_stability.svg)
 
 ![H1 Scope-Failure Control vs. Enforced Thread-Group Core Scheduling](docs/figures/h1_vs_isolated_timeline.svg)
 
@@ -248,10 +250,10 @@ Ftrace-free `perf stat` sweep (`30` repeats per policy, `2` threads on `32` logi
 
 | Policy | Median Duration (ms) | Overhead vs. Baseline | Median IPC | CPU Utilization Ratio |
 | --- | :---: | :---: | :---: | :---: |
-| `baseline_cookie0` | `790.63` | `0.00%` | `1.03` | `0.9984` |
-| `same_cookie` | `791.06` | `+0.06%` | `1.03` | `0.9981` |
-| `distinct_cookies` | `820.94` | `+3.83%` | `2.04` | `0.4867` |
-| `different_core` | `399.55` | `-49.46%` | `2.04` | `0.9977` |
+| `baseline_cookie0` | `790.19` | `0.00%` | `1.03` | `0.9987` |
+| `same_cookie` | `790.60` | `+0.05%` | `1.03` | `0.9986` |
+| `distinct_cookies` | `820.79` | `+3.87%` | `2.04` | `0.4867` |
+| `different_core` | `399.67` | `-49.42%` | `2.04` | `0.9978` |
 
 ![B9 Forced-Idle Microarchitectural Mechanism](docs/figures/perf_mechanism.svg)
 
@@ -265,9 +267,9 @@ Reproducible evaluation of the SHA-256-verified reference datasets in [`data/raw
 
 ### Measurement & Provenance Notes
 
-- **Window aggregation:** Final `eval.json` files were evaluated with `--window-agg mean` (whereas raw capture `manifest.json` records the runner's default `median`) to avoid discrete-step collapse under quantized KVM `rdtsc`.
-- **Victim equal-time audit:** `victim_equal_time_check` passes (`|t| <= 4.5`) across all isolated and spatial control runs (`B3`, `B6`, `B7`, `B8a`, `B8b`) as well as `B5`. In unisolated `B2` and `B4`, small `1.4–2.7 µs` (`~0.03–0.06%`) median shifts arise from reciprocal `ALU1` contention during SMT co-execution and were audited with `--allow-unequal-victim-time`.
-- **Forced-idle corroboration:** Where `/proc/<tid>/sched` `core_forceidle_sum` is unavailable (`null` in capture manifests), forced-idle isolation in `B6` and `B7` is corroborated jointly by `cookie_audit.json` (zero `0x0` threads across all `CPU <N>/KVM` and worker threads) and `trace_overlap_verifier.py` (`2,452` / `2,428` runnable preemptions to `swapper` vs. `0` in `B4`/`B5`, `forced_idle ≈ 99.95%`, `median_slice_ms ≈ 4.00 ms` at `CONFIG_HZ=250`, computed from the trace `x86-tsc` frequency `3.992 GHz`).
+- **Window aggregation:** Both raw capture manifests (`manifest.json`) and consensus evaluations (`eval.json`) across `B2–B8b` (`10` repeats each) use `--window-agg mean` to avoid discrete-step collapse under 40-cycle quantized KVM `rdtsc`.
+- **Victim equal-time audit:** `victim_equal_time_check` passes (`10/10`) across all `B2–B8b` repeats (`80/80` child runs), with class median trial duration differences of `0.0038%–0.0192%` (well below the `0.5%` practical equivalence bound; unisolated/H1 positive controls `B2`, `B4`, and `B5` retain `--allow-unequal-victim-time`).
+- **Thread-group vs. thread scope (`H1`) & forced-idle corroboration:** Across all `10/10` `B5` (`--scope thread`) repeats, `coresched_ctl` exited `1` and flagged `6` unprotected `0x0` threads per repeat (both `CPU 0/KVM` vCPU threads plus `call_rcu` and `kvm-nx-lpage-re` helpers). Conversely, `B6` and `B7` (`10/10` `cookie_audit.json` pass, zero `0x0` threads) exhibit `2,444` (`B6`) and `2,454` (`B7`) median runnable `R ==> swapper` preemptions vs. `0` in `B4`/`B5` (`forced_idle ≈ 99.95%`, `median_slice_ms = 3.9904 ms` at `CONFIG_HZ=250` using the `4.000 GHz` invariant TSC from `environment_audit.json`).
 
 ---
 

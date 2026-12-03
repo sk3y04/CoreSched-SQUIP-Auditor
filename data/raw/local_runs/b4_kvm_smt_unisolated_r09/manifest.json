@@ -1,0 +1,41 @@
+{
+  "schema_version": 1,
+  "run_id": "b4_kvm_smt_unisolated_r09",
+  "sealed_at_utc": "2026-12-02T23:28:58Z",
+  "metadata": {
+    "regime": "kvm",
+    "topology": "smt",
+    "smp": 1,
+    "policy": "unisolated",
+    "n_muls": 18,
+    "timer": "auto",
+    "resolved_timer": "rdtsc",
+    "trials": 1000,
+    "class1_iters": 1600000,
+    "calibrated_class0_iters": 1599181,
+    "victim_wall_ms": 4928.489,
+    "guard_frac": 0.1,
+    "window_agg": "mean",
+    "compressed_raw": true,
+    "victim_cpu": 7,
+    "observer_cpu": 23,
+    "with_trace": true,
+    "victim_core_forceidle_delta_ms": null,
+    "observer_core_forceidle_delta_ms": null,
+    "clock_sync": {
+      "sync_mode": "ptp_kvm",
+      "measured_skew_plus_rtt_ms": 96.308
+    },
+    "parent_run_id": "b4_kvm_smt_unisolated",
+    "repeat_index": 9,
+    "repeats_total": 10
+  },
+  "excluded_binaries": [
+    "trace.dat"
+  ],
+  "files": {
+    "observer_raw.csv.xz": "1b58af7cbf2f6f5ed059e3a6983d417999e8bac14e40a42b7d82bbfb8bb54d47",
+    "trace_report.txt": "64f3666a2efc3fa720364ab89ee900adbdc55ab2b0899656f5d97f93b3e35d06",
+    "victim_labels.csv": "5e9efb3da31dfa86b86eba3d31c0107d2180c93b4b92fe492da9f27d2b9210f2"
+  }
+}

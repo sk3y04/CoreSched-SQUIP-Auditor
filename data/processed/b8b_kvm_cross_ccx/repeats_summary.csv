@@ -1,0 +1,11 @@
+repeat_id,eval_path,mode,verdict,exit_code,total_samples,max_abs_welch_t,raw_welch_t,balanced_accuracy,roc_auc,perm_ci95_low,perm_ci95_high,perm_p_value,mi_corrected_bits,ks_statistic,cohens_d,victim_equal_time_max_t,victim_equal_time_passed
+b8b_kvm_cross_ccx_r01,data/processed/b8b_kvm_cross_ccx_r01/eval.json,control,ISOLATION_VERIFIED,0,1000,1.259137,-0.173113,0.456007,0.443839,0.456007,0.544009,0.978022,0.005871,0.055497,-0.010948,12.461737,True
+b8b_kvm_cross_ccx_r02,data/processed/b8b_kvm_cross_ccx_r02/eval.json,control,ISOLATION_VERIFIED,0,1000,1.808528,1.055785,0.482,0.483256,0.454,0.542,0.834166,0.0,0.028,0.066774,4.063755,True
+b8b_kvm_cross_ccx_r03,data/processed/b8b_kvm_cross_ccx_r03/eval.json,control,ISOLATION_VERIFIED,0,1000,1.468796,0.406345,0.522233,0.531289,0.462186,0.538246,0.144855,0.0,0.049887,0.025665,2.422111,True
+b8b_kvm_cross_ccx_r04,data/processed/b8b_kvm_cross_ccx_r04/eval.json,control,ISOLATION_VERIFIED,0,1000,2.015653,0.489952,0.497078,0.508799,0.469056,0.529103,0.656344,0.0,0.050214,0.031496,3.073554,True
+b8b_kvm_cross_ccx_r05,data/processed/b8b_kvm_cross_ccx_r05/eval.json,control,ISOLATION_VERIFIED,0,1000,1.701711,-0.217509,0.509217,0.507481,0.46121,0.537221,0.362637,0.0,0.04119,-0.013665,6.446168,True
+b8b_kvm_cross_ccx_r06,data/processed/b8b_kvm_cross_ccx_r06/eval.json,control,ISOLATION_VERIFIED,0,1000,2.128276,0.307824,0.510284,0.538143,0.458263,0.542297,0.366633,0.013141,0.092997,0.019368,18.910918,True
+b8b_kvm_cross_ccx_r07,data/processed/b8b_kvm_cross_ccx_r07/eval.json,control,ISOLATION_VERIFIED,0,1000,1.55133,-1.267002,0.514806,0.516303,0.462785,0.538816,0.24975,0.0,0.058543,-0.081228,17.138231,True
+b8b_kvm_cross_ccx_r08,data/processed/b8b_kvm_cross_ccx_r08/eval.json,control,ISOLATION_VERIFIED,0,1000,1.226462,1.226462,0.497139,0.498296,0.460972,0.541343,0.599401,0.0,0.040444,0.081721,8.73909,True
+b8b_kvm_cross_ccx_r09,data/processed/b8b_kvm_cross_ccx_r09/eval.json,control,ISOLATION_VERIFIED,0,1000,1.763687,-0.147674,0.511805,0.521785,0.47579,0.52381,0.237762,0.003497,0.040856,-0.009383,8.96843,True
+b8b_kvm_cross_ccx_r10,data/processed/b8b_kvm_cross_ccx_r10/eval.json,control,ISOLATION_VERIFIED,0,1000,2.050482,-0.147255,0.501928,0.513817,0.461763,0.538076,0.498501,0.0,0.062838,-0.00937,8.745913,True

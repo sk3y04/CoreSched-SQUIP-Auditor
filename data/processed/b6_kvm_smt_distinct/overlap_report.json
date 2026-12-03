@@ -1,8 +1,8 @@
 {
-  "schema_version": 1,
-  "trace_sha256": "85c1fa0dc4f27c9bcf15c701228f4b6b93124fbf56158d118776875a1fef5f90",
+  "schema_version": 2,
+  "trace_sha256": "8e254cf5c9af56c3da176afd1fadc1451fa814c2449b4eb6112f842cec0529e3",
   "timestamp_mode": "x86-tsc",
-  "tsc_freq_hz": 3992498000.0,
+  "tsc_freq_hz": 4000000000.0,
   "victim_cpu": 7,
   "observer_cpu": 23,
   "env_timing": {
@@ -11,51 +11,37 @@
     "tick_ms": 4.0,
     "base_slice_ns": 2800000,
     "base_slice_ms": 2.8,
-    "tsc_freq_ghz": 4.579269,
+    "tsc_freq_ghz": 4.0,
     "source": "environment_audit.json"
   },
-  "total_window_ns": 9809656781,
-  "victim_domain_ns": 4869557683,
-  "observer_domain_ns": 4935187972,
-  "victim_idle_swapper_ns": 4940050697,
-  "observer_idle_swapper_ns": 4874421868,
+  "total_window_ns": 9773276075,
+  "victim_domain_ns": 4858667210,
+  "observer_domain_ns": 4909394385,
+  "victim_idle_swapper_ns": 4914411020,
+  "observer_idle_swapper_ns": 4863751020,
   "overlap": {
-    "concurrent_overlap_ns": 51635,
-    "concurrent_overlap_pct": 0.000526,
-    "concurrent_overlap_of_active_pct": 0.000527,
-    "max_overlap_window_ns": 2785,
-    "overlap_event_count": 28,
+    "concurrent_overlap_ns": 47295,
+    "concurrent_overlap_pct": 0.000483,
+    "concurrent_overlap_of_active_pct": 0.000484,
+    "max_overlap_window_ns": 2675,
+    "overlap_event_count": 25,
     "threshold_pct": 0.5
   },
   "forced_idle": {
-    "forced_idle_ns": 9804638387,
-    "forced_idle_pct": 99.948842,
-    "victim_forced_idle_ns": 4935132339,
-    "observer_forced_idle_ns": 4869506048
+    "forced_idle_ns": 9768107830,
+    "forced_idle_pct": 99.947859,
+    "victim_forced_idle_ns": 4909351095,
+    "observer_forced_idle_ns": 4858614270
   },
   "case_d": {
-    "victim_cpu": {
-      "to_idle": 1241,
-      "from_idle": 1235,
-      "runnable_to_idle": 1213,
-      "voluntary_to_idle": 28,
-      "total": 2476
-    },
-    "observer_cpu": {
-      "to_idle": 1239,
-      "from_idle": 1237,
-      "runnable_to_idle": 1239,
-      "voluntary_to_idle": 0,
-      "total": 2476
-    },
-    "total_transitions": 4952,
-    "runnable_preemptions_to_idle": 2452,
-    "voluntary_sleep_to_idle": 28
+    "total_transitions": 4926,
+    "runnable_preemptions_to_idle": 2444,
+    "voluntary_sleep_to_idle": 26
   },
   "cadence": {
-    "domain_slice_count": 2483,
-    "median_slice_ms": 3.997948,
-    "p95_slice_ms": 4.000142,
+    "domain_slice_count": 2472,
+    "median_slice_ms": 3.990358,
+    "p95_slice_ms": 3.992417,
     "expected_tick_ms": 4.0,
     "base_slice_ms": 2.8
   },
@@ -65,5 +51,330 @@
     "sched_switch intervals observe OS scheduling quanta and cannot directly observe nanosecond hardware ALU1 queue occupancy without microarchitectural probing.",
     "Microsecond-scale overlap windows can occur during reschedule IPI delivery before VMEXIT completes.",
     "sched_switch alone cannot distinguish voluntary HLT/IO idle from Core Scheduling forced-idle (rq->core_forceidle_count); corroborate with PR_SCHED_CORE cookie audit and /proc/<tid>/sched core_forceidle_sum deltas."
-  ]
+  ],
+  "consensus": {
+    "repeats": 10,
+    "verdict_counts": {
+      "ISOLATED_CASE_D": 10
+    },
+    "unanimous": true,
+    "agreement_count": 10,
+    "agreement_label": "10/10",
+    "representative_repeat": "b6_kvm_smt_distinct_r06",
+    "representative_report_path": "data/processed/b6_kvm_smt_distinct_r06/overlap_report.json",
+    "representative_intervals_csv": "data/processed/b6_kvm_smt_distinct_r06/sched_intervals.csv",
+    "metrics": {
+      "concurrent_overlap_pct": {
+        "n": 10,
+        "median": 0.000483,
+        "iqr": 5.3e-05,
+        "min": 0.000395,
+        "max": 0.000544,
+        "mean": 0.00048,
+        "std": 4.3e-05,
+        "values": [
+          0.000494,
+          0.000521,
+          0.000444,
+          0.000544,
+          0.000395,
+          0.000473,
+          0.000504,
+          0.000448,
+          0.000507,
+          0.00047
+        ]
+      },
+      "concurrent_overlap_of_active_pct": {
+        "n": 10,
+        "median": 0.000484,
+        "iqr": 5.2e-05,
+        "min": 0.000396,
+        "max": 0.000545,
+        "mean": 0.00048,
+        "std": 4.3e-05,
+        "values": [
+          0.000495,
+          0.000521,
+          0.000444,
+          0.000545,
+          0.000396,
+          0.000473,
+          0.000504,
+          0.000449,
+          0.000507,
+          0.00047
+        ]
+      },
+      "max_overlap_window_ns": {
+        "n": 10,
+        "median": 2675.0,
+        "iqr": 267.5,
+        "min": 2410.0,
+        "max": 5490.0,
+        "mean": 2985.0,
+        "std": 909.532847,
+        "values": [
+          2410.0,
+          2640.0,
+          2890.0,
+          2590.0,
+          2710.0,
+          2560.0,
+          3250.0,
+          2580.0,
+          5490.0,
+          2730.0
+        ]
+      },
+      "forced_idle_pct": {
+        "n": 10,
+        "median": 99.947859,
+        "iqr": 0.003501,
+        "min": 99.944744,
+        "max": 99.950177,
+        "mean": 99.947502,
+        "std": 0.001939,
+        "values": [
+          99.949597,
+          99.947949,
+          99.950177,
+          99.94777,
+          99.944744,
+          99.945479,
+          99.946203,
+          99.949493,
+          99.948163,
+          99.945443
+        ]
+      },
+      "total_transitions": {
+        "n": 10,
+        "median": 4926.5,
+        "iqr": 33.75,
+        "min": 4773.0,
+        "max": 4968.0,
+        "mean": 4912.3,
+        "std": 60.571445,
+        "values": [
+          4968.0,
+          4960.0,
+          4911.0,
+          4840.0,
+          4924.0,
+          4923.0,
+          4929.0,
+          4948.0,
+          4773.0,
+          4947.0
+        ]
+      },
+      "runnable_preemptions_to_idle": {
+        "n": 10,
+        "median": 2443.5,
+        "iqr": 17.25,
+        "min": 2363.0,
+        "max": 2458.0,
+        "mean": 2432.7,
+        "std": 31.069993,
+        "values": [
+          2458.0,
+          2452.0,
+          2434.0,
+          2391.0,
+          2448.0,
+          2437.0,
+          2439.0,
+          2453.0,
+          2363.0,
+          2452.0
+        ]
+      },
+      "voluntary_sleep_to_idle": {
+        "n": 10,
+        "median": 26.0,
+        "iqr": 2.5,
+        "min": 22.0,
+        "max": 29.0,
+        "mean": 26.1,
+        "std": 2.078995,
+        "values": [
+          27.0,
+          28.0,
+          24.0,
+          29.0,
+          22.0,
+          26.0,
+          28.0,
+          25.0,
+          26.0,
+          26.0
+        ]
+      },
+      "median_slice_ms": {
+        "n": 10,
+        "median": 3.990358,
+        "iqr": 0.000112,
+        "min": 3.99027,
+        "max": 3.99055,
+        "mean": 3.990375,
+        "std": 9.4e-05,
+        "values": [
+          3.9904,
+          3.99037,
+          3.9905,
+          3.990345,
+          3.99028,
+          3.99027,
+          3.99031,
+          3.99055,
+          3.99042,
+          3.9903
+        ]
+      },
+      "p95_slice_ms": {
+        "n": 10,
+        "median": 3.992417,
+        "iqr": 8.3e-05,
+        "min": 3.9923,
+        "max": 3.99258,
+        "mean": 3.992427,
+        "std": 8.3e-05,
+        "values": [
+          3.992537,
+          3.99242,
+          3.99258,
+          3.99236,
+          3.992414,
+          3.9923,
+          3.992436,
+          3.99237,
+          3.992465,
+          3.99239
+        ]
+      }
+    },
+    "per_repeat": [
+      {
+        "repeat_id": "b6_kvm_smt_distinct_r01",
+        "report_path": "data/processed/b6_kvm_smt_distinct_r01/overlap_report.json",
+        "verdict": "ISOLATED_CASE_D",
+        "exit_code": 0,
+        "concurrent_overlap_pct": 0.000494,
+        "forced_idle_pct": 99.949597,
+        "total_transitions": 4968,
+        "runnable_preemptions_to_idle": 2458,
+        "voluntary_sleep_to_idle": 27,
+        "median_slice_ms": 3.9904
+      },
+      {
+        "repeat_id": "b6_kvm_smt_distinct_r02",
+        "report_path": "data/processed/b6_kvm_smt_distinct_r02/overlap_report.json",
+        "verdict": "ISOLATED_CASE_D",
+        "exit_code": 0,
+        "concurrent_overlap_pct": 0.000521,
+        "forced_idle_pct": 99.947949,
+        "total_transitions": 4960,
+        "runnable_preemptions_to_idle": 2452,
+        "voluntary_sleep_to_idle": 28,
+        "median_slice_ms": 3.99037
+      },
+      {
+        "repeat_id": "b6_kvm_smt_distinct_r03",
+        "report_path": "data/processed/b6_kvm_smt_distinct_r03/overlap_report.json",
+        "verdict": "ISOLATED_CASE_D",
+        "exit_code": 0,
+        "concurrent_overlap_pct": 0.000444,
+        "forced_idle_pct": 99.950177,
+        "total_transitions": 4911,
+        "runnable_preemptions_to_idle": 2434,
+        "voluntary_sleep_to_idle": 24,
+        "median_slice_ms": 3.9905
+      },
+      {
+        "repeat_id": "b6_kvm_smt_distinct_r04",
+        "report_path": "data/processed/b6_kvm_smt_distinct_r04/overlap_report.json",
+        "verdict": "ISOLATED_CASE_D",
+        "exit_code": 0,
+        "concurrent_overlap_pct": 0.000544,
+        "forced_idle_pct": 99.94777,
+        "total_transitions": 4840,
+        "runnable_preemptions_to_idle": 2391,
+        "voluntary_sleep_to_idle": 29,
+        "median_slice_ms": 3.990345
+      },
+      {
+        "repeat_id": "b6_kvm_smt_distinct_r05",
+        "report_path": "data/processed/b6_kvm_smt_distinct_r05/overlap_report.json",
+        "verdict": "ISOLATED_CASE_D",
+        "exit_code": 0,
+        "concurrent_overlap_pct": 0.000395,
+        "forced_idle_pct": 99.944744,
+        "total_transitions": 4924,
+        "runnable_preemptions_to_idle": 2448,
+        "voluntary_sleep_to_idle": 22,
+        "median_slice_ms": 3.99028
+      },
+      {
+        "repeat_id": "b6_kvm_smt_distinct_r06",
+        "report_path": "data/processed/b6_kvm_smt_distinct_r06/overlap_report.json",
+        "verdict": "ISOLATED_CASE_D",
+        "exit_code": 0,
+        "concurrent_overlap_pct": 0.000473,
+        "forced_idle_pct": 99.945479,
+        "total_transitions": 4923,
+        "runnable_preemptions_to_idle": 2437,
+        "voluntary_sleep_to_idle": 26,
+        "median_slice_ms": 3.99027
+      },
+      {
+        "repeat_id": "b6_kvm_smt_distinct_r07",
+        "report_path": "data/processed/b6_kvm_smt_distinct_r07/overlap_report.json",
+        "verdict": "ISOLATED_CASE_D",
+        "exit_code": 0,
+        "concurrent_overlap_pct": 0.000504,
+        "forced_idle_pct": 99.946203,
+        "total_transitions": 4929,
+        "runnable_preemptions_to_idle": 2439,
+        "voluntary_sleep_to_idle": 28,
+        "median_slice_ms": 3.99031
+      },
+      {
+        "repeat_id": "b6_kvm_smt_distinct_r08",
+        "report_path": "data/processed/b6_kvm_smt_distinct_r08/overlap_report.json",
+        "verdict": "ISOLATED_CASE_D",
+        "exit_code": 0,
+        "concurrent_overlap_pct": 0.000448,
+        "forced_idle_pct": 99.949493,
+        "total_transitions": 4948,
+        "runnable_preemptions_to_idle": 2453,
+        "voluntary_sleep_to_idle": 25,
+        "median_slice_ms": 3.99055
+      },
+      {
+        "repeat_id": "b6_kvm_smt_distinct_r09",
+        "report_path": "data/processed/b6_kvm_smt_distinct_r09/overlap_report.json",
+        "verdict": "ISOLATED_CASE_D",
+        "exit_code": 0,
+        "concurrent_overlap_pct": 0.000507,
+        "forced_idle_pct": 99.948163,
+        "total_transitions": 4773,
+        "runnable_preemptions_to_idle": 2363,
+        "voluntary_sleep_to_idle": 26,
+        "median_slice_ms": 3.99042
+      },
+      {
+        "repeat_id": "b6_kvm_smt_distinct_r10",
+        "report_path": "data/processed/b6_kvm_smt_distinct_r10/overlap_report.json",
+        "verdict": "ISOLATED_CASE_D",
+        "exit_code": 0,
+        "concurrent_overlap_pct": 0.00047,
+        "forced_idle_pct": 99.945443,
+        "total_transitions": 4947,
+        "runnable_preemptions_to_idle": 2452,
+        "voluntary_sleep_to_idle": 26,
+        "median_slice_ms": 3.9903
+      }
+    ]
+  }
 }

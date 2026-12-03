@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "mode": "isolate",
+  "scope": "thread-group",
+  "auditor_cpu": 13,
+  "victim_pid": 7086,
+  "observer_pid": 7087,
+  "victim_cookie_hex": "0x9533d84f",
+  "observer_cookie_hex": "0xad119524",
+  "vcpu_thread_count": 0,
+  "all_checks_passed": true,
+  "exit_code": 0,
+  "violations": [],
+  "threads": [
+    {"pid": 7086, "tid": 7086, "role": "victim", "comm": "sh", "is_vcpu": false, "cpu": 13, "cookie_hex": "0x9533d84f"},
+    {"pid": 7087, "tid": 7087, "role": "observer", "comm": "sh", "is_vcpu": false, "cpu": 16, "cookie_hex": "0xad119524"}
+  ]
+}

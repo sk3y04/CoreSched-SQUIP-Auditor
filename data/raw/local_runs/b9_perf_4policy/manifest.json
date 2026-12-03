@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "run_id": "b9_perf_4policy",
-  "sealed_at_utc": "2026-11-29T21:27:20Z",
+  "sealed_at_utc": "2026-12-02T23:20:44Z",
   "metadata": {
     "experiment": "B9_4policy_perf",
     "repeats": 30,
@@ -11,6 +11,6 @@
   },
   "excluded_binaries": [],
   "files": {
-    "perf_policies.csv": "762bcdb3284626a5fd88a8e6bf3e1a85026f93177ddad159832ab348c2e43864"
+    "perf_policies.csv": "47cc7749cafdff5f697c0d1ff9830491a54d2f001c0e4a417477152c9b9131bc"
   }
 }

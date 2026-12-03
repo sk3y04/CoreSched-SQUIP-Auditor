@@ -1,0 +1,38 @@
+{
+  "schema_version": 1,
+  "run_id": "b3_native_distinct_r05",
+  "sealed_at_utc": "2026-12-02T23:16:41Z",
+  "metadata": {
+    "regime": "native",
+    "topology": "smt",
+    "smp": 1,
+    "policy": "distinct_cookies",
+    "n_muls": 18,
+    "timer": "auto",
+    "resolved_timer": "rdpru",
+    "trials": 1000,
+    "class1_iters": 1600000,
+    "calibrated_class0_iters": 1599508,
+    "victim_wall_ms": 9655.399,
+    "guard_frac": 0.05,
+    "window_agg": "mean",
+    "compressed_raw": true,
+    "victim_cpu": 7,
+    "observer_cpu": 23,
+    "with_trace": false,
+    "victim_core_forceidle_delta_ms": null,
+    "observer_core_forceidle_delta_ms": null,
+    "clock_sync": {
+      "sync_mode": "native_monotonic_raw"
+    },
+    "parent_run_id": "b3_native_distinct",
+    "repeat_index": 5,
+    "repeats_total": 10
+  },
+  "excluded_binaries": [],
+  "files": {
+    "cookie_audit.json": "a01e2b3a6138d3f7b574c5d9ab0a93027c0757da7e6de87606d040a16feb3099",
+    "observer_raw.csv.xz": "11e25f6d164fd82004161002d6fac728ac14e7570516edaa6eed6ac8d073b3e9",
+    "victim_labels.csv": "7a52de8da19bed65e7b32daf6f199a1c4a167fa4ffccd3c26e6ffc34d11ef5b4"
+  }
+}

@@ -1,0 +1,11 @@
+repeat_id,eval_path,mode,verdict,exit_code,total_samples,max_abs_welch_t,raw_welch_t,balanced_accuracy,roc_auc,perm_ci95_low,perm_ci95_high,perm_p_value,mi_corrected_bits,ks_statistic,cohens_d,victim_equal_time_max_t,victim_equal_time_passed
+b8a_kvm_same_l3_r01,data/processed/b8a_kvm_same_l3_r01/eval.json,control,ISOLATION_VERIFIED,0,1000,1.446866,0.607111,0.505009,0.484694,0.477005,0.525012,0.428571,0.0,0.036813,0.038359,27.259794,True
+b8a_kvm_same_l3_r02,data/processed/b8a_kvm_same_l3_r02/eval.json,control,ISOLATION_VERIFIED,0,1000,1.228532,-0.014029,0.481343,0.477644,0.453197,0.545677,0.83017,0.0,0.039662,-0.000887,13.486742,True
+b8a_kvm_same_l3_r03,data/processed/b8a_kvm_same_l3_r03/eval.json,control,ISOLATION_VERIFIED,0,1000,2.251745,1.948373,0.546727,0.534741,0.454713,0.538726,0.015984,0.000515,0.082028,0.12253,3.183157,True
+b8a_kvm_same_l3_r04,data/processed/b8a_kvm_same_l3_r04/eval.json,control,ISOLATION_VERIFIED,0,1000,1.18158,-0.648666,0.48548,0.522616,0.46948,0.52948,0.852148,0.000778,0.040013,-0.041081,17.168714,True
+b8a_kvm_same_l3_r05,data/processed/b8a_kvm_same_l3_r05/eval.json,control,ISOLATION_VERIFIED,0,1000,1.324116,0.918311,0.523361,0.502416,0.455357,0.547363,0.18981,0.0,0.070501,0.057817,17.248637,True
+b8a_kvm_same_l3_r06,data/processed/b8a_kvm_same_l3_r06/eval.json,control,ISOLATION_VERIFIED,0,1000,1.885031,0.964673,0.492,0.468336,0.464,0.536,0.738262,0.0,0.067048,0.060974,7.296593,True
+b8a_kvm_same_l3_r07,data/processed/b8a_kvm_same_l3_r07/eval.json,control,ISOLATION_VERIFIED,0,1000,2.415167,1.157665,0.498227,0.511864,0.454108,0.546357,0.573427,0.009093,0.072893,0.072716,1.765826,True
+b8a_kvm_same_l3_r08,data/processed/b8a_kvm_same_l3_r08/eval.json,control,ISOLATION_VERIFIED,0,1000,1.425312,-0.300878,0.506304,0.50384,0.458303,0.542305,0.40959,0.0,0.037177,-0.019069,4.1823,True
+b8a_kvm_same_l3_r09,data/processed/b8a_kvm_same_l3_r09/eval.json,control,ISOLATION_VERIFIED,0,1000,1.917443,-1.255143,0.510758,0.548316,0.466733,0.534772,0.282717,0.0,0.05958,-0.08064,2.897485,True
+b8a_kvm_same_l3_r10,data/processed/b8a_kvm_same_l3_r10/eval.json,control,ISOLATION_VERIFIED,0,1000,2.512052,0.448787,0.475962,0.470016,0.451923,0.548077,0.853147,0.0,0.039894,0.028751,21.47167,True

@@ -1,0 +1,37 @@
+{
+  "schema_version": 1,
+  "run_id": "b2_native_unisolated_r02",
+  "sealed_at_utc": "2026-12-02T23:11:19Z",
+  "metadata": {
+    "regime": "native",
+    "topology": "smt",
+    "smp": 1,
+    "policy": "unisolated",
+    "n_muls": 18,
+    "timer": "auto",
+    "resolved_timer": "rdpru",
+    "trials": 1000,
+    "class1_iters": 1600000,
+    "calibrated_class0_iters": 1599594,
+    "victim_wall_ms": 4817.448,
+    "guard_frac": 0.05,
+    "window_agg": "mean",
+    "compressed_raw": true,
+    "victim_cpu": 7,
+    "observer_cpu": 23,
+    "with_trace": false,
+    "victim_core_forceidle_delta_ms": null,
+    "observer_core_forceidle_delta_ms": null,
+    "clock_sync": {
+      "sync_mode": "native_monotonic_raw"
+    },
+    "parent_run_id": "b2_native_unisolated",
+    "repeat_index": 2,
+    "repeats_total": 10
+  },
+  "excluded_binaries": [],
+  "files": {
+    "observer_raw.csv.xz": "1625f00bc0b5141066caa033a5eb7309fb181fc454ec5e98fda0f82b808a2a7f",
+    "victim_labels.csv": "748b52458c95d97ecf83dc9883bae7325d390c83b95b05c066f69bb56e66bdcf"
+  }
+}
